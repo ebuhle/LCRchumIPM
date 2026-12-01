@@ -1,13 +1,8 @@
-#==========================================================================#
-# FUNCTIONS TO MAKE CUSTOM PLOTS FOR LCR CHUM IPM
-#==========================================================================#
-
-#--------------------------------------------------------------------
-# Life-cycle multiplot
+# Life-cycle multiplot ========================================================
+# S-R parameters
 # S-R curves (spawners to smolts)
 # Posterior distributions of fecundity, survival and Mmax parameters
 # Time series of smolt productivity process errors and SAR
-#--------------------------------------------------------------------
 
 # Plot function
 multiplot <- function(mod, fish_data)
@@ -175,9 +170,7 @@ multiplot <- function(mod, fish_data)
   text(par("usr")[1], par("usr")[4], adj = c(-1,1.5), "H", cex = 1.5)
 }
 
-#--------------------------------------------------------------------------------
-# Distributions of observed and fitted fecundity by age
-#--------------------------------------------------------------------------------
+# Distributions of observed and fitted fecundity by age =======================
 
 fecundity_plot <- function(mod, fish_data, fecundity_data)
 {
@@ -215,19 +208,19 @@ fecundity_plot <- function(mod, fish_data, fecundity_data)
                  inherit.aes = FALSE, .width = c(0.5, 0.9), normalize = "none",
                  density = function(v, ...) { # normalize pdf
                    dv <- density(v)
-                   dv$y <- -0.0005*dv$y/max(dv$y)
+                   dv$y <- 0.0005*dv$y/max(dv$y)
                    return(dv)
                  },
                  linewidth = 5, point_size = 3, slab_alpha = 0.7, show.legend = FALSE) +
     geom_line(lwd = 1, show.legend = FALSE) +
-    geom_ribbon(aes(ymin = t(quantile(lik, 0.05)), ymax = t(quantile(lik, 0.95))),
+    geom_ribbon(aes(ymin = vquantile(lik, 0.05), ymax = vquantile(lik, 0.95)),
                 color = NA, alpha = 0.5, show.legend = FALSE) +
     geom_text(data = pars, aes(x = 4500, y = 0.001, label = age_E, color = age_E), 
               inherit.aes = FALSE, parse = TRUE, size = 7, show.legend = FALSE) +
-    scale_y_continuous(labels = NULL, expand = expansion(0)) + 
-    coord_cartesian(xlim = c(1000, 5000), ylim = c(-0.0005, 0.0015)) +
+    scale_y_continuous(labels = NULL) + 
+    coord_cartesian(xlim = c(1000, 5000), ylim = c(0, 0.0015)) +
     scale_color_manual(aesthetics = c("color", "fill"), values = cols) +
-    facet_wrap(~ age_E, dir = "v", scales = "free_y", labeller = label_parsed) +
+    facet_wrap(~ age_E, ncol = 1, scales = "free_y", labeller = label_parsed) +
     labs(x = "Fecundity", y = "Probability density") +
     theme_bw(base_size = 20) +
     theme(axis.line.x = element_line(), panel.grid = element_blank(),
@@ -269,9 +262,7 @@ fecundity_plot <- function(mod, fish_data, fecundity_data)
   # title(xlab = "Fecundity", ylab = "Probability density", cex.lab = 1.9, line = 0, outer = TRUE)
 }
 
-#--------------------------------------------------------------------------------
-# S-R parameters at population and ESU level 
-#--------------------------------------------------------------------------------
+# S-R parameters at population and ESU level ==================================
 
 psi_Mmax_plot <- function(mod, fish_data)
 {
@@ -340,18 +331,14 @@ psi_Mmax_plot <- function(mod, fish_data)
           strip.placement = "outside")
 }
 
-#--------------------------------------------------------------------------------
-# Spawner-to-smolt S-R plot with fit, states, and observations for each pop
-#--------------------------------------------------------------------------------
+# Spawner-to-smolt S-R plots with fit, states, and observations ===============
 
 SR_plot <- function(mod, fish_data)
 {
   n_grid <- 50
-  vquantile <- function(x, ...) as.vector(quantile(x, ...))
   logit <- function(x) log(x) - log(1 - x)
   ilogit <- function(x) exp(x) / (1 + exp(x))
-  # rifelse <- rfun(ifelse)
-  
+
   pop <- as.numeric(fish_data$pop)
   N_pop <- length(levels(fish_data$pop))
   which_H_pop <- grep("Hatchery", levels(factor(fish_data$pop)))
@@ -450,17 +437,14 @@ SR_plot <- function(mod, fish_data)
   return(gg)
 }
 
-#--------------------------------------------------------------------------------
-# Scatterplot of fitted smolts vs observed and states for each pop
-#--------------------------------------------------------------------------------
+# Scatterplot of fitted smolts vs observed and states for each pop =============
 
 M_fitvobs <- function(mod, fish_data)
 {
   logit <- function(x) log(x) - log(1 - x)
   ilogit <- function(x) exp(x) / (1 + exp(x))
   vquantile <- function(x, ...) as.vector(quantile(x, ...))
-  rifelse <- rfun(ifelse)
-  
+
   pop <- as.numeric(fish_data$pop)
   N_pop <- length(levels(fish_data$pop))
   which_H_pop <- grep("Hatchery", levels(factor(fish_data$pop)))
@@ -479,9 +463,9 @@ M_fitvobs <- function(mod, fish_data)
                      psi = ilogit(logit_psi + Xbeta_psi),
                      p_G_obs = as_rvar(p_G_obs), p_NG_obs = 1 - p_G_obs,
                      alpha = (q %**% mu_E)*q_F*(p_G_obs + delta_NG*p_NG_obs)*psi,
-                     M_hat = rifelse(fish_data$pop_type == "natural",
-                                     SR(mod$SR_fun, alpha = alpha, Rmax = Mmax[pop], S = S, A = A),
-                                     SR("exp", alpha = alpha, S = S, A = A)))
+                     M_hat = rvar_ifelse(fish_data$pop_type == "natural",
+                                         SR(mod$SR_fun, alpha = alpha, Rmax = Mmax[pop], S = S, A = A),
+                                         SR("exp", alpha = alpha, S = S, A = A)))
   
   dat <- fish_data %>% 
     mutate(S = draws$S, M_hat = draws$M_hat, M = draws$M) %>% 
@@ -524,9 +508,7 @@ M_fitvobs <- function(mod, fish_data)
   return(gg)
 }
 
-#-------------------------------------------------------------------------
-# Time series of smolt productivity anomaly and natural and hatchery SAR
-#-------------------------------------------------------------------------
+# Time series of smolt productivity anomaly and natural and hatchery SAR ======
 
 smolt_SAR_ts <- function(mod, fish_data)
 {
@@ -542,15 +524,7 @@ smolt_SAR_ts <- function(mod, fish_data)
                      exp_error_M = exp(error_M),
                      SAR = 100*s_MS,
                      SAR_W_ESU = 100*ilogit(logit(mu_MS) + eta_year_MS))
-                     # SAR_H_ESU = 100*ilogit(logit(mu_MS) + eta_year_MS + beta_MS))
-  
-  # hyper <- data.frame(year = sort(unique(fish_data$year))) %>% 
-  #   cbind(pars = rep(c("Smolt productivity anomaly","SAR (%)"), times = (1:2)*nrow(.)),
-  #         pop_type = rep(c("natural","hatchery"), times = (2:1)*nrow(.)),
-  #         .value = c(draws$exp_eta_year_M, draws$SAR_W_ESU, draws$SAR_H_ESU)) %>% 
-  #   mutate(brood_year = ifelse(grepl("SAR", pars), year - 1, year),
-  #          pars = factor(pars, levels = unique(pars)), .after = pars) 
-  
+
   hyper <- data.frame(year = sort(unique(fish_data$year))) %>% 
     cbind(pars = rep(c("Smolt productivity anomaly","SAR (%)"), each = nrow(.)),
           pop_type = "natural",
@@ -571,15 +545,15 @@ smolt_SAR_ts <- function(mod, fish_data)
     geom_line(linewidth = 0.7, alpha = 0.5) + 
     geom_lineribbon(data = hyper, 
                     aes(x = brood_year, y = median(.value), 
-                        ymin = t(quantile(.value, 0.05)), 
-                        ymax = t(quantile(.value, 0.95)),
+                        ymin = vquantile(.value, 0.05), 
+                        ymax = vquantile(.value, 0.95),
                         color = pop_type, fill = pop_type), 
                     inherit.aes = FALSE, linewidth = 1.5) +
     scale_x_continuous(expand = expansion(0), minor_breaks = unique(fish_data$year)) +
     coord_cartesian(xlim = c((min(hyper$brood_year) + 1), (max(hyper$brood_year) - 1))) +
     scale_y_log10() + scale_color_discrete(type = cols) +
     scale_fill_discrete(type = alpha(cols, 0.3)) +
-    facet_wrap(~ pars, dir = "v", scales = "free_y", strip.position = "left") +
+    facet_wrap(~ pars, ncol = 1, scales = "free_y", strip.position = "left") +
     labs(x = "Brood year", y = NULL, color = NULL, fill = NULL) +
     theme(panel.grid.minor = element_blank(), strip.text = element_text(size = 16),
           strip.background = element_blank(), strip.placement = "outer",
@@ -589,28 +563,28 @@ smolt_SAR_ts <- function(mod, fish_data)
   return(gg)
 }
 
-#--------------------------------------------------------------------------------
-# Straying matrix: probability of dispersal from each origin to each population
-#--------------------------------------------------------------------------------
+# Straying matrix: hyper-mean P(dispersal) ====================================
 
-p_D_plot <- function(mod, fish_data)
+mu_D_plot <- function(mod, fish_data)
 {
-  p_D <- as_draws_rvars(as.array(mod, "p_D"))
+  mu_D <- as_draws_rvars(as.array(mod, "mu_D"))
   which_O_pop <- sapply(strsplit(grep("n_O", names(fish_data), value = TRUE)[-1], "_"), 
                         function(x) as.numeric(substring(x[2], 2)))
   
-  dat <- data.frame(p_D = p_D) %>% 
+  dat <- data.frame(mu_D = mu_D) %>% 
     setNames(unique(fish_data$pop[fish_data$pop_type == "natural"])) %>% 
     cbind(origin = factor(levels(fish_data$pop)[which_O_pop],
                           levels = levels(fish_data$pop))) %>%
-    pivot_longer(cols = -origin, names_to = "pop", values_to = "p_D") %>% 
+    pivot_longer(cols = -origin, names_to = "pop", values_to = "mu_D") %>% 
     mutate(pop = factor(pop, levels = levels(fish_data$pop)))
   
   gg <- dat %>% 
-    ggplot(aes(xdist = p_D, y = pop)) +
+    ggplot(aes(xdist = mu_D, y = pop)) +
     stat_eye(.width = c(0.5, 0.9), normalize = "groups", 
              color = "slategray4", fill = alpha("slategray4", 0.5)) + 
-    scale_y_discrete(limits = rev) + labs(x = "Dispersal probability", y = "") + 
+    scale_x_continuous(limits = c(0,1), breaks = seq(0, 1, 0.2)) +
+    scale_y_discrete(limits = rev) + 
+    labs(x = "Dispersal probability", y = "") + 
     facet_wrap(vars(origin), nrow = 1) + 
     theme(panel.grid.minor = element_blank(), strip.background = element_rect(fill = NA),
           strip.text = element_text(margin = margin(b = 3, t = 3)))
@@ -618,14 +592,38 @@ p_D_plot <- function(mod, fish_data)
   return(gg)
 }
 
-#--------------------------------------------------------------------------------
-# Time series of observed and fitted total spawners or smolts for each pop
-#--------------------------------------------------------------------------------
+# Straying matrix: time series of P(dispersal) ================================
+
+p_D_ts <- function(mod, fish_data)
+{
+  dd <- stan_data(mod$stan_model, SR_fun = mod$SR_fun, ages = mod$ages,
+                  fish_data = fish_data, fecundity_data = fecundity_data)
+  year <- sort(unique(fish_data$year))
+  location <- droplevels(sort(unique(fish_data$pop[dd$pop %in% dd$which_D_pop])))
+  origin <- droplevels(sort(unique(fish_data$pop[dd$pop %in% dd$which_O_pop])))
+  p_D <- as_draws_rvars(mod, "p_D")
+
+  dat <- expand_grid(year = year, origin = origin, location = location) %>% 
+    mutate(p_D = as.vector(p_D$p_D))
+  
+  gg <- dat %>%
+    ggplot(aes(x = year, ydist = p_D)) +
+    geom_lineribbon(aes(ymin = vquantile(p_D, 0.05), y = median(p_D),
+                        ymax = vquantile(p_D, 0.95)),
+             color = "slategray4", fill = alpha("slategray4", 0.5)) +
+    labs(x = "Year", y = bquote(italic(p)[D])) +
+    facet_grid(rows = vars(location), cols = vars(origin)) +
+    theme(panel.grid.minor = element_blank(), strip.background = element_rect(fill = NA),
+          strip.text = element_text(margin = margin(b = 3, t = 3, l = 3, r = 3)),
+          text = element_text(size = 9), axis.title = element_text(size = 16))
+
+    return(gg)
+}
+
+# Time series of observed and fitted total spawners or smolts =================
 
 smolt_spawner_ts <- function(mod, life_stage = c("M","S"), fish_data)
 {
-  vquantile <- function(x, ...) as.vector(quantile(x, ...))
-  
   year <- fish_data$year
   draws <- as_draws_rvars(as.matrix(mod, c(life_stage, paste0("tau_", life_stage)))) %>% 
     rename_variables(N = !!life_stage, tau_N = !!paste0("tau_", life_stage))
@@ -665,10 +663,7 @@ smolt_spawner_ts <- function(mod, life_stage = c("M","S"), fish_data)
   return(gg)
 }
 
-#--------------------------------------------------------------------------------
-# Observed and fitted distributions of "known" smolt and spawner 
-# observation error SDs
-#--------------------------------------------------------------------------------
+# Observed and fitted distributions of "known" observation error SDs ==========
 
 obs_error_plot <- function(mod, fish_data)
 {
@@ -713,13 +708,10 @@ obs_error_plot <- function(mod, fish_data)
   lines(tau_S_seq, colMedians(tau_S_fit), col = c1, lwd = 3)
 }
 
-#--------------------------------------------------------------------------------
-# Time series of observed and fitted spawner age structure for each pop
-#--------------------------------------------------------------------------------
+# Time series of observed and fitted spawner age structure ====================
 
 age_timeseries <- function(mod, fish_data)
 {
-  vquantile <- function(x, ...) as.vector(quantile(x, ...))
   q <- as_draws_rvars(as.matrix(mod, "q")) 
   year <- fish_data$year
   
@@ -755,13 +747,10 @@ age_timeseries <- function(mod, fish_data)
   return(gg)  
 }
 
-#--------------------------------------------------------------------------------
-# Time series of observed and fitted sex ratio for each pop
-#--------------------------------------------------------------------------------
+# Time series of observed and fitted sex ratio ================================
 
 plot_sex_ratio <- function(mod, fish_data)
 {
-  vquantile <- function(x, ...) as.vector(quantile(x, ...))
   q_F <- as_draws_rvars(as.matrix(mod, "q_F"))
   year <- fish_data$year
   
@@ -789,13 +778,10 @@ plot_sex_ratio <- function(mod, fish_data)
   return(gg)
 }
 
-#--------------------------------------------------------------------------------
-# Time series of observed and fitted p_HOS for each pop
-#--------------------------------------------------------------------------------
+# Time series of observed and fitted p_HOS for each pop =======================
 
 p_HOS_timeseries <- function(mod, fish_data)
 {
-  vquantile <- function(x, ...) as.vector(quantile(x, ...))
   p_HOS <- as_draws_rvars(as.matrix(mod, "p_HOS"))
   year <- fish_data$year
   
@@ -825,9 +811,7 @@ p_HOS_timeseries <- function(mod, fish_data)
   return(gg)
 }
 
-#--------------------------------------------------------------------------------
-# Conditioning forecast trajectories on time-averaged ESU-level natural SAR
-#--------------------------------------------------------------------------------
+# Conditioning forecast trajectories on time-averaged ESU-level natural SAR ====
 
 SAR_fore_plot <- function(mod, fish_data_fore, example_pop)
 {
@@ -921,9 +905,7 @@ SAR_fore_plot <- function(mod, fish_data_fore, example_pop)
             border = NA, col = alpha(cols[q], 0.5))
 }
 
-#--------------------------------------------------------------------------------
-# Distributions of forecast spawner abundance under alternative scenarios
-#--------------------------------------------------------------------------------
+# Distributions of forecast spawner abundance under alternative scenarios =====
 
 S_fore_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax, pop_names) 
 {
@@ -990,9 +972,7 @@ S_fore_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax, po
   return(gg)
 }
 
-#------------------------------------------------------------------------------------------
-# Distributions of forecast final : initial spawner abundance under alternative scenarios
-#------------------------------------------------------------------------------------------
+# Distributions of forecast final : initial spawner abundance =================
 
 StS0_fore_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax, pop_names) 
 {
@@ -1060,9 +1040,7 @@ StS0_fore_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax,
   return(gg)
 }
 
-#--------------------------------------------------------------------------------
-# Distributions of forecast p_HOS under alternative scenarios
-#--------------------------------------------------------------------------------
+# Distributions of forecast p_HOS under alternative scenarios =================
 
 p_HOS_fore_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax, pop_names) 
 {
@@ -1134,9 +1112,7 @@ p_HOS_fore_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax
   return(gg)
 }
 
-#--------------------------------------------------------------------------------
-# Probability of recovery under alternative scenarios
-#--------------------------------------------------------------------------------
+# Probability of recovery under alternative scenarios =========================
 
 Precovery_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax, 
                            pop_names, recovery_targets) 
@@ -1212,9 +1188,7 @@ Precovery_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax,
   return(gg)
 }
 
-#--------------------------------------------------------------------------------
-# Probability of quasi-extinction under alternative scenarios
-#--------------------------------------------------------------------------------
+# Probability of quasi-extinction under alternative scenarios =================
 
 PQE_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax, 
                      pop_names, QET) 
@@ -1289,5 +1263,6 @@ PQE_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax,
   return(gg)
 }
 
+# Helper functions ============================================================
 
-
+vquantile <- function(x, ...) as.vector(quantile(x, ...))
