@@ -603,7 +603,7 @@ p_D_ts <- function(mod, fish_data)
   origin <- droplevels(sort(unique(fish_data$pop[dd$pop %in% dd$which_O_pop])))
   p_D <- as_draws_rvars(mod, "p_D")
 
-  dat <- expand_grid(year = year, origin = origin, location = location) %>% 
+  dat <- expand_grid(origin = origin, location = location, year = year) %>% 
     mutate(p_D = as.vector(p_D$p_D))
   
   gg <- dat %>%
