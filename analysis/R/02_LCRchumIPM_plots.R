@@ -338,7 +338,7 @@ SR_plot <- function(mod, fish_data)
   n_grid <- 50
   logit <- function(x) log(x) - log(1 - x)
   ilogit <- function(x) exp(x) / (1 + exp(x))
-
+  
   pop <- as.numeric(fish_data$pop)
   N_pop <- length(levels(fish_data$pop))
   which_H_pop <- grep("Hatchery", levels(factor(fish_data$pop)))
@@ -444,7 +444,7 @@ M_fitvobs <- function(mod, fish_data)
   logit <- function(x) log(x) - log(1 - x)
   ilogit <- function(x) exp(x) / (1 + exp(x))
   vquantile <- function(x, ...) as.vector(quantile(x, ...))
-
+  
   pop <- as.numeric(fish_data$pop)
   N_pop <- length(levels(fish_data$pop))
   which_H_pop <- grep("Hatchery", levels(factor(fish_data$pop)))
@@ -524,7 +524,7 @@ smolt_SAR_ts <- function(mod, fish_data)
                      exp_error_M = exp(error_M),
                      SAR = 100*s_MS,
                      SAR_W_ESU = 100*ilogit(logit(mu_MS) + eta_year_MS))
-
+  
   hyper <- data.frame(year = sort(unique(fish_data$year))) %>% 
     cbind(pars = rep(c("Smolt productivity anomaly","SAR (%)"), each = nrow(.)),
           pop_type = "natural",
@@ -602,7 +602,7 @@ p_D_ts <- function(mod, fish_data)
   location <- droplevels(sort(unique(fish_data$pop[dd$pop %in% dd$which_D_pop])))
   origin <- droplevels(sort(unique(fish_data$pop[dd$pop %in% dd$which_O_pop])))
   p_D <- as_draws_rvars(mod, "p_D")
-
+  
   dat <- expand_grid(origin = origin, location = location, year = year) %>% 
     mutate(p_D = as.vector(p_D$p_D))
   
@@ -610,14 +610,14 @@ p_D_ts <- function(mod, fish_data)
     ggplot(aes(x = year, ydist = p_D)) +
     geom_lineribbon(aes(ymin = vquantile(p_D, 0.05), y = median(p_D),
                         ymax = vquantile(p_D, 0.95)),
-             color = "slategray4", fill = alpha("slategray4", 0.5)) +
+                    color = "slategray4", fill = alpha("slategray4", 0.5)) +
     labs(x = "Year", y = bquote(italic(p)[D])) +
     facet_grid(rows = vars(location), cols = vars(origin)) +
     theme(panel.grid.minor = element_blank(), strip.background = element_rect(fill = NA),
           strip.text = element_text(margin = margin(b = 3, t = 3, l = 3, r = 3)),
           text = element_text(size = 9), axis.title = element_text(size = 16))
-
-    return(gg)
+  
+  return(gg)
 }
 
 # Time series of observed and fitted total spawners or smolts =================
@@ -640,6 +640,16 @@ smolt_spawner_ts <- function(mod, life_stage = c("M","S"), fish_data)
            tau_N = draws$tau_N, N_ppd = rvar_rng(rlnorm, n(), log(N), tau_N),
            N_obs_prior = dist_lognormal(log(N_obs), E(tau_N)))
   
+  ylim <- dat %>% group_by(pop) %>% 
+    mutate(N95 = ifelse(grepl("Grays", pop) & year == 2001, 
+                        0, vquantile(N, 0.95))) %>% 
+    reframe(ylim = range(0, N95, quantile(N_obs_prior, 0.95), na.rm = TRUE))
+  
+  ylim <- tapply(ylim$ylim, ylim$pop, function(y) {
+    scl <- ifelse(life_stage == "M", 1e3, 1) 
+    scale_y_continuous(limits = y, labels = function(x) x/scl)
+    })
+  
   gg <- dat %>% 
     ggplot(aes(x = year, ydist = N_obs_prior)) +
     geom_line(aes(y = median(N)), lwd = 1, col = "slategray4") +
@@ -648,15 +658,17 @@ smolt_spawner_ts <- function(mod, life_stage = c("M","S"), fish_data)
     geom_ribbon(aes(ymin = vquantile(N_ppd, 0.05), ymax = vquantile(N_ppd, 0.9)),
                 fill = "slategray4", alpha = 0.3) +
     stat_pointinterval(aes(fill = !is.na(tau_N_obs)), .width = 0.9, 
-                       pch = 21, point_size = 2.5, linewidth = 1) + 
+                       pch = 21, point_size = 2, linewidth = 1) + 
     scale_fill_manual(values = c(`TRUE` = "black", `FALSE` = "white"), guide = "none") +
-    labs(x = "Year", y = switch(life_stage, M = "Smolts", S = "Spawners")) + 
+    labs(x = "Year", y = switch(life_stage, M = "Smolts (thousands)", S = "Spawners")) + 
     scale_x_continuous(minor_breaks = unique(fish_data$year), expand = expansion(0.01)) +
-    scale_y_log10(breaks = function(l) maglab(na.omit(l), log = TRUE)$tickat,
-                  labels = label_log()) +
+    # scale_y_log10(breaks = function(l) maglab(na.omit(l), log = TRUE)$tickat,
+    #               labels = label_log()) +
     facet_wrap(vars(pop), ncol = 5, scales = "free_y") + 
+    facetted_pos_scales(y = ylim) + 
     theme_bw(base_size = 13) + 
     theme(panel.grid.minor = element_blank(), 
+          axis.title = element_text(size = 16),
           strip.background = element_rect(fill = NA),
           strip.text = element_text(margin = margin(b = 3, t = 3)))
   

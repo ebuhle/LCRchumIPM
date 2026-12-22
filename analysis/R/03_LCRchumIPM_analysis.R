@@ -19,6 +19,7 @@ library(ggplot2)
 theme_set(theme_bw(base_size = 16))
 library(ggdist)
 library(scales)
+library(ggh4x)
 library(magicaxis)
 library(viridis)
 library(here)
@@ -256,9 +257,9 @@ gg <- smolt_spawner_ts(mod = get(mod_name), life_stage = life_stage,
 if(save_plot) {
   ggsave(filename = here("analysis", "results",
                          paste0(life_stage, "_fit_", strsplit(mod_name, "_")[[1]][2], ".png")), 
-         width=12, height=6, units="in", dpi=300)
+         width=14, height=7, units="in", dpi=300)
 } else {
-  dev.new(width=12,height=6)
+  dev.new(width=14,height=7)
   plot(gg)
 }
 
