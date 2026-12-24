@@ -437,9 +437,9 @@ plot(gg)
 
 We can look more closely at freshwater productivity by plotting the spawner-recruit functions for each population along with the observations and states. Here the lines and dark inner shading indicate the posterior median and 90% credible interval of the fitted Ricker curve, and the light outer shading represents total (shared plus unique) process error. (Due to the high reported precision of the observations, observation error makes only a minor contribution to the posterior predictive distribution and is not shown.) The black points are the spawner and smolt data for the five populations with smolt traps. Note that the trap counts for Grays MS represent the sum of production in the mainstem and in the upstream Grays CJ and Grays WF populations, as discussed above, and thus the observations in that case are not directly comparable to the states and fitted values. Open gray points are state estimates, with error bars (in some cases truncated for clarity) indicating 90% credible intervals.
 
-```{r SR_plot_Ricker, echo = FALSE, warning=FALSE, message=FALSE, fig.width=11, fig.height=7, out.width="100%", eval=FALSE}
+```{r plot_SR_fun_Ricker, echo = FALSE, warning=FALSE, message=FALSE, fig.width=11, fig.height=7, out.width="100%", eval=FALSE}
 life_stage <- "M"
-<<SR_plot>>
+<<plot_SR_fun>>
 plot(gg)
 ```
 

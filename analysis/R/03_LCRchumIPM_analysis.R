@@ -13,7 +13,7 @@ library(shinystan)
 library(posterior)
 library(distributional)
 library(matrixStats)
-library(yarrr)
+# library(yarrr)
 library(zoo)
 library(ggplot2)
 theme_set(theme_bw(base_size = 16))
@@ -113,7 +113,7 @@ save(list = ls()[sapply(ls(), function(x) {
 
 # FIGURES =====================================================================
 
-## Life-cycle multiplot -------------------------------------------------------
+## Life-cycle overview -------------------------------------------------------
 ## Posterior distributions of fecundity, survival and Mmax parameters
 ## Reconstructed S-R curve (spawners to smolts)
 ## Time series of smolt productivity process errors and SAR
@@ -122,12 +122,11 @@ mod_name <- "fit_Ricker"
 save_plot <- TRUE
 
 if(save_plot) {
-  png(filename = here("analysis", "results", 
-                      paste0("multiplot_", strsplit(mod_name, "_")[[1]][2], ".png")), 
+  png(filename = here("analysis", "results", paste0(mod_name, "_overview.png")), 
       width=12, height=5.5, units="in", res=300, type = "cairo-png")
 } else dev.new(width = 12, height = 5.5)
 
-multiplot(mod = get(mod_name), fish_data = fish_data)
+plot_overview(mod = get(mod_name), fish_data = fish_data)
 if(save_plot) dev.off()
 
 ## Distributions of observed and fitted fecundity by age ----------------------
@@ -135,11 +134,10 @@ if(save_plot) dev.off()
 mod_name <- "fit_Ricker"
 save_plot <- TRUE
 
-gg <- fecundity_plot(get(mod_name), fish_data = fish_data, fecundity_data = fecundity_data)
+gg <- plot_fecundity(get(mod_name), fish_data = fish_data, fecundity_data = fecundity_data)
 
 if(save_plot) {
-  ggsave(filename = here("analysis", "results",
-                         paste0("fecundity_fit_", strsplit(mod_name, "_")[[1]][2], ".png")), 
+  ggsave(filename = here("analysis", "results", paste0(mod_name, "_fecundity.png")), 
          width=7, height=7, units="in", dpi=200, type = "cairo-png")
 } else {
   dev.new(width=7,height=7)
@@ -151,11 +149,10 @@ if(save_plot) {
 mod_name <- "fit_Ricker"
 save_plot <- TRUE
 
-gg <- psi_Mmax_plot(mod = get(mod_name), fish_data)
+gg <- plot_SR_pars(mod = get(mod_name), fish_data)
 
 if(save_plot) {
-  ggsave(filename = here("analysis", "results",
-                         paste0("psi_Mmax_", strsplit(mod_name, "_")[[1]][2], ".png")), 
+  ggsave(filename = here("analysis", "results", paste0(mod_name, "_SR_pars.png")), 
          width=8, height=7, units="in", dpi=300, type = "cairo-png")
 } else {
   dev.new(width=8,height=7)
@@ -167,11 +164,10 @@ if(save_plot) {
 mod_name <- "fit_Ricker"
 save_plot <- TRUE
 
-gg <- SR_plot(mod = get(mod_name), fish_data = fish_data)
+gg <- plot_SR_fun(mod = get(mod_name), fish_data = fish_data)
 
 if(save_plot) {
-  ggsave(filename=here("analysis", "results",
-                       paste0("SR_", strsplit(mod_name, "_")[[1]][2], ".png")),
+  ggsave(filename=here("analysis", "results", paste0(mod_name, "_SR_fun.png")),
          width=11, height=6, units="in", dpi=300)
 } else {
   dev.new(width=11, height=6)
@@ -183,11 +179,10 @@ if(save_plot) {
 mod_name <- "fit_Ricker"
 save_plot <- TRUE
 
-gg <- M_fitvobs(mod = get(mod_name), fish_data = fish_data)
+gg <- plot_M_fitvobs(mod = get(mod_name), fish_data = fish_data)
 
 if(save_plot) {
-  ggsave(filename=here("analysis", "results",
-                       paste0("M_fitvobs_", strsplit(mod_name, "_")[[1]][2], ".png")),
+  ggsave(filename=here("analysis", "results", paste0(mod_name, "_M_fitvobs.png")),
          width=12, height=7, units="in", dpi=300)
 } else {
   dev.new(width=12, height=7)
@@ -199,11 +194,10 @@ if(save_plot) {
 mod_name <- "fit_Ricker"
 save_plot <- TRUE
 
-gg <- smolt_SAR_ts(mod = get(mod_name), fish_data = fish_data)
+gg <- plot_MSAR_ts(mod = get(mod_name), fish_data = fish_data)
 
 if(save_plot) {
-  ggsave(filename = here("analysis", "results",
-                         paste0("M_anomaly_SAR_fit_", strsplit(mod_name, "_")[[1]][2], ".png")), 
+  ggsave(filename = here("analysis", "results", paste0(mod_name, "_MSAR_ts.png")), 
          width=7, height=7, units="in", dpi=300)
 } else {
   dev.new(width=7,height=7)
@@ -215,11 +209,10 @@ if(save_plot) {
 mod_name <- "fit_Ricker"
 save_plot <- TRUE
 
-gg <- mu_D_plot(mod = get(mod_name), fish_data = fish_data)
+gg <- plot_mu_D(mod = get(mod_name), fish_data = fish_data)
 
 if(save_plot) {
-  ggsave(filename = here("analysis","results",
-                         paste0("mu_D_", strsplit(mod_name, "_")[[1]][2], ".png")), 
+  ggsave(filename = here("analysis","results", paste0(mod_name, "_mu_D.png")), 
          width=11, height=7, units="in", dpi=300)
 } else {
   dev.new(width=11, height=7)
@@ -231,11 +224,10 @@ if(save_plot) {
 mod_name <- "fit_Ricker"
 save_plot <- TRUE
 
-gg <- p_D_ts(mod = get(mod_name), fish_data = fish_data)
-  
+gg <- plot_p_D(mod = get(mod_name), fish_data = fish_data)
+
 if(save_plot) {
-  ggsave(filename = here("analysis","results",
-                         paste0("p_D_", strsplit(mod_name, "_")[[1]][2], ".png")), 
+  ggsave(filename = here("analysis","results", paste0(mod_name, "_p_D.png")), 
          width=7, height=12, units="in", dpi=300)
 } else {
   dev.new(width=7, height=12)
@@ -248,15 +240,15 @@ mod_name <- "fit_Ricker"
 life_stage <- "S"   # "S" = spawners, "M" = smolts
 save_plot <- TRUE
 
-gg <- smolt_spawner_ts(mod = get(mod_name), life_stage = life_stage, 
-                       fish_data = switch(strsplit(mod_name, "_")[[1]][1],
-                                          foreH0 = fish_data_fore, 
-                                          foreHmax = fish_data_fore,
-                                          fish_data))
+gg <- plot_MS_ts(mod = get(mod_name), life_stage = life_stage, 
+                 fish_data = switch(strsplit(mod_name, "_")[[1]][1],
+                                    foreH0 = fish_data_fore, 
+                                    foreHmax = fish_data_fore,
+                                    fish_data))
 
 if(save_plot) {
-  ggsave(filename = here("analysis", "results",
-                         paste0(life_stage, "_fit_", strsplit(mod_name, "_")[[1]][2], ".png")), 
+  ggsave(filename = here("analysis", "results", 
+                         paste0(mod_name, "_", life_stage, "_ts.png")), 
          width=14, height=7, units="in", dpi=300)
 } else {
   dev.new(width=14,height=7)
@@ -268,26 +260,25 @@ if(save_plot) {
 mod_name <- "fit_Ricker"
 save_plot <- TRUE
 
+gg <- plot_tau_MS(mod = get(mod_name), fish_data = fish_data)
+
 if(save_plot) {
-  png(filename = here("analysis", "results",
-                      paste0("tau_fit_", strsplit(mod_name, "_")[[1]][2], ".png")), 
-      width=10, height=5, units="in", res=200, type = "cairo-png")
-} else dev.new(width=10,height=5)
-
-obs_error_plot(get(mod_name), fish_data = fish_data)
-
-if(save_plot) dev.off()
+  ggsave(filename = here("analysis", "results", paste0(mod_name, "_tau_MS.png")), 
+         width=14, height=7, units="in", dpi=300)
+} else {
+  dev.new(width=14,height=7)
+  plot(gg)
+}
 
 ## Time series of observed and fitted spawner age structure for each pop ------
 
 mod_name <- "fit_Ricker"
 save_plot <- TRUE
 
-gg <- age_timeseries(mod = get(mod_name), fish_data = fish_data)
+gg <- plot_age_ts(mod = get(mod_name), fish_data = fish_data)
 
 if(save_plot) {
-  ggsave(filename = here("analysis", "results",
-                         paste0("q_fit_", strsplit(mod_name, "_")[[1]][2], ".png")), 
+  ggsave(filename = here("analysis", "results", paste0(mod_name, "_age_ts.png")), 
          width=12, height=6, units="in", dpi=300)
 } else {
   dev.new(width=12,height=6)
@@ -299,11 +290,10 @@ if(save_plot) {
 mod_name <- "fit_Ricker"
 save_plot <- TRUE
 
-gg <- plot_sex_ratio(mod = get(mod_name), fish_data = fish_data)
+gg <- plot_sex_ts(mod = get(mod_name), fish_data = fish_data)
 
 if(save_plot) {
-  ggsave(filename = here("analysis", "results", 
-                         paste0("q_F_fit_", strsplit(mod_name, "_")[[1]][2], ".png")),
+  ggsave(filename = here("analysis", "results", paste0(mod_name, "_sex_ts.png")),
          width=12, height=6, units="in", dpi=300)
 } else {
   dev.new(width=12,height=6)
@@ -315,11 +305,10 @@ if(save_plot) {
 mod_name <- "fit_Ricker"
 save_plot <- TRUE
 
-gg <- p_HOS_timeseries(mod = get(mod_name), fish_data = fish_data)
+gg <- plot_p_HOS_ts(mod = get(mod_name), fish_data = fish_data)
 
 if(save_plot) {
-  ggsave(filename = here("analysis", "results",
-                         paste0("p_HOS_fit_", strsplit(mod_name, "_")[[1]][2], ".png")), 
+  ggsave(filename = here("analysis", "results", paste0(mod_name, "_p_HOS_ts.png")), 
          width=12, height=6, units="in", dpi=300)
 } else {
   dev.new(width=12, height=6)
@@ -332,13 +321,12 @@ mod_name <- "foreH0_Ricker"
 save_plot <- TRUE
 
 if(save_plot) {
-  png(filename = here("analysis", "results",
-                      paste0("SAR_fore_", strsplit(mod_name, "_")[[1]][2], ".png")),
+  png(filename = here("analysis", "results", paste0(mod_name, "_SAR_fore.png")),
       width=7, height=7, units="in", res=300, type = "cairo-png")
 } else dev.new(width=7,height=7)
 
 set.seed(321)
-SAR_fore_plot(mod = get(mod_name), fish_data_fore = fish_data_fore, example_pop = "Hardy Creek")
+plot_SAR_fore(mod = get(mod_name), fish_data_fore = fish_data_fore, example_pop = "Hardy Creek")
 
 if(save_plot) dev.off()
 
@@ -348,14 +336,13 @@ modH0_name <- "foreH0_Ricker"
 modHmax_name <- "foreHmax_Ricker"
 save_plot <- TRUE
 
-gg <- S_fore_plot(modH0 = get(modH0_name), modHmax = get(modHmax_name),
+gg <- plot_S_fore(modH0 = get(modH0_name), modHmax = get(modHmax_name),
                   fish_data_foreH0 = fish_data_foreH0,
                   fish_data_foreHmax = fish_data_foreHmax,
                   pop_names = pop_names)
 
 if(save_plot) {
-  ggsave(filename = here("analysis", "results",
-                         paste0("S_fore_", strsplit(modH0_name, "_")[[1]][2], ".png")),
+  ggsave(filename = here("analysis", "results", paste0(mod_name, "_S_fore.png")),
          width=12, height=4, units="in", dpi=300)
 } else {
   dev.new(width=12, height=4)
@@ -368,14 +355,13 @@ modH0_name <- "foreH0_Ricker"
 modHmax_name <- "foreHmax_Ricker"
 save_plot <- TRUE
 
-gg <- StS0_fore_plot(modH0 = get(modH0_name), modHmax = get(modHmax_name),
+gg <- plot_StS0_fore(modH0 = get(modH0_name), modHmax = get(modHmax_name),
                      fish_data_foreH0 = fish_data_foreH0,
                      fish_data_foreHmax = fish_data_foreHmax,
                      pop_names = pop_names)
 
 if(save_plot) {
-  ggsave(filename = here("analysis", "results",
-                         paste0("StS0_fore_", strsplit(modH0_name, "_")[[1]][2], ".png")),
+  ggsave(filename = here("analysis", "results", paste0(mod_name, "_StS0_fore.png")),
          width=12, height=4, units="in", dpi=300)
 } else {
   dev.new(width=12, height=4)
@@ -388,14 +374,13 @@ modH0_name <- "foreH0_Ricker"
 modHmax_name <- "foreHmax_Ricker"
 save_plot <- TRUE
 
-gg <- p_HOS_fore_plot(modH0 = get(modH0_name), modHmax = get(modHmax_name),
+gg <- plot_p_HOS_fore(modH0 = get(modH0_name), modHmax = get(modHmax_name),
                       fish_data_foreH0 = fish_data_foreH0,
                       fish_data_foreHmax = fish_data_foreHmax,
                       pop_names = pop_names)
 
 if(save_plot) {
-  ggsave(filename = here("analysis", "results",
-                         paste0("p_HOS_fore_", strsplit(modH0_name, "_")[[1]][2], ".png")),
+  ggsave(filename = here("analysis", "results", paste0(mod_name, "_p_HOS_fore.png")),
          width=12, height=4, units="in", dpi=300)
 } else {
   dev.new(width=12, height=4)
@@ -408,14 +393,13 @@ modH0_name <- "foreH0_Ricker"
 modHmax_name <- "foreHmax_Ricker"
 save_plot <- TRUE
 
-gg <- PQE_plot(modH0 = get(modH0_name), modHmax = get(modHmax_name),
+gg <- plot_PQE(modH0 = get(modH0_name), modHmax = get(modHmax_name),
                fish_data_foreH0 = fish_data_foreH0,
                fish_data_foreHmax = fish_data_foreHmax,
                pop_names = pop_names, QET = 50)
 
 if(save_plot) {
-  ggsave(filename = here("analysis", "results",
-                         paste0("PQE_", strsplit(modH0_name, "_")[[1]][2], ".png")),
+  ggsave(filename = here("analysis", "results", paste0(mod_name, "_PQE.png")),
          width=12, height=4, units="in", dpi=300)
 } else {
   dev.new(width=12, height=4)
@@ -428,14 +412,13 @@ modH0_name <- "foreH0_Ricker"
 modHmax_name <- "foreHmax_Ricker"
 save_plot <- TRUE
 
-gg <- Precovery_plot(modH0 = get(modH0_name), modHmax = get(modHmax_name),
+gg <- plot_Precovery(modH0 = get(modH0_name), modHmax = get(modHmax_name),
                      fish_data_foreH0 = fish_data_foreH0,
                      fish_data_foreHmax = fish_data_foreHmax,
                      pop_names = pop_names, recovery_targets = recovery_targets)
 
 if(save_plot) {
-  ggsave(filename = here("analysis", "results",
-                         paste0("Precovery_", strsplit(modH0_name, "_")[[1]][2], ".png")),
+  ggsave(filename = here("analysis", "results", paste0(mod_name, "_Precovery.png")),
          width=12, height=4, units="in", dpi=300)
 } else {
   dev.new(width=12, height=4)

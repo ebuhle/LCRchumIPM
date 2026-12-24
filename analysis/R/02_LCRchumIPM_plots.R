@@ -1,181 +1,198 @@
-# Life-cycle multiplot ========================================================
+# Life-cycle overview ========================================================
 # S-R parameters
 # S-R curves (spawners to smolts)
 # Posterior distributions of fecundity, survival and Mmax parameters
 # Time series of smolt productivity process errors and SAR
+# Conditional age-at-return probabilities
 
 # Plot function
-multiplot <- function(mod, fish_data)
+plot_overview <- function(mod, fish_data, cl = 0.9)
 {
-  # non-hatchery populations and cases
+  n_grid <- 100
+  qnt <- c((1 - cl)/2, 1 - (1 - cl)/2)
+  fpop <- as.numeric(fish_data$pop)
   which_W_pop <- which(!grepl("Hatchery", levels(fish_data$pop)))
-  which_W_obs <- which(!grepl("Hatchery", fish_data$pop))
-  W_pop <- droplevels(fish_data$pop[which_W_obs])
-  W_year <- fish_data$year[which_W_obs]
-  # fecundity
-  mu_E <- extract1(mod, "mu_E")
+  fyear <- as.numeric(factor(fish_data$year))
   ages <- substring(names(select(fish_data, starts_with("n_age"))), 6, 6)
-  delta_NG <- extract1(mod, "delta_NG")
-  # egg deposition and egg-to-smolt survival
-  A <- fish_data$A[which_W_obs]
-  q <- extract1(mod, "q")[,which_W_obs,]
-  q_F <- extract1(mod, "q_F")[,which_W_obs]
-  mu_psi <- extract1(mod, "mu_psi")
-  psi <- extract1(mod, "psi")[,which_W_pop]
-  alpha <- apply(sweep(q, c(1,3), mu_E, "*"), 1:2, sum) * q_F * psi[,as.numeric(W_pop)]
-  alpha <- t(as.matrix(aggregate(t(alpha), list(pop = W_pop), median)[,-1]))
-  mu_alpha <- rowMeans(log(alpha))
-  mu_Mmax <- as.vector(extract1(mod, "mu_Mmax"))
-  Mmax <- extract1(mod, "Mmax")[,which_W_pop]
-  S <- colMedians(extract1(mod, "S"))[which_W_obs]
-  SA_grid <- matrix(seq(0, quantile(S/A, 0.9, na.rm = TRUE), length = 100),
-                    nrow = length(mu_alpha), ncol = 100, byrow = TRUE)
-  M_ESU <- SR(mod$SR_fun, alpha = exp(mu_alpha), Rmax = exp(mu_Mmax), S = SA_grid)/1000 # mil/km
-  M_pop <- sapply(1:ncol(Mmax), function(i) {
-    colMedians(SR(mod$SR_fun, alpha = alpha[,i], Rmax = Mmax[,i], S = SA_grid))/1000 # mil/km
-  })
-  # smolt recruitment process errors
-  y <- sort(unique(fish_data$year))
-  eta_year_M <- extract1(mod, "eta_year_M")
-  sigma_M <- extract1(mod, "sigma_M")
-  zeta_M <- stan_mean(mod, "zeta_M")
-  epsilon_M <- outer(sigma_M, zeta_M, "*")
-  error_M <- eta_year_M[,as.numeric(factor(fish_data$year))] + epsilon_M
-  error_M <- error_M[,which_W_obs]
-  # SAR
-  eta_year_MS <- extract1(mod, "eta_year_MS")
-  mu_MS <- extract1(mod, "mu_MS")
-  s_hat_MS <- plogis(sweep(eta_year_MS, 1, qlogis(mu_MS), "+"))
-  s_MS <- extract1(mod, "s_MS")[,which_W_obs]
+  N_age <- length(ages)
+  
+  # draws of S-R parameters and states
+  draws <- as_draws_rvars(mod, c("mu_E","q","q_F","delta_NG","mu_psi","beta_psi",
+                                 "psi","mu_Mmax","Mmax","eta_year_M","sigma_M",
+                                 "mu_MS","eta_year_MS","s_MS","mu_p","S")) %>% 
+    mutate_variables(alpha = (q %**% mu_E) * q_F * psi[fpop], 
+                     zeta_M = as_rvar(stan_mean(mod, "zeta_M")),
+                     epsilon_M = sigma_M * zeta_M,
+                     error_M = eta_year_M[fyear] + epsilon_M,
+                     s_hat_MS = rilogit(rlogit(mu_MS) + eta_year_MS))
+  
+  # data and states
+  dat <- fish_data %>% 
+    mutate(S = median(draws$S), SA = S/A, 
+           alpha = draws$alpha, Mmax = draws$Mmax[fpop],
+           error_M = draws$error_M, s_MS = draws$s_MS) %>% 
+    filter(pop_type == "natural") %>% 
+    mutate(pop = droplevels(pop), SA_max = quantile(S/A, 0.9, na.rm = TRUE)                                                                           )
+  
+  # pop-level S-R curves
+  dat_pop <- dat %>% group_by(pop) %>% 
+    summarize(SA_max = unique(SA_max), 
+              alpha = rvar_median(alpha, na.rm = TRUE), 
+              Mmax = unique(Mmax), .groups = "keep") %>% 
+    reframe(SA_grid = seq(0, SA_max, length = n_grid), 
+            alpha = alpha, Mmax = Mmax) %>% 
+    mutate(M = SR(mod$SR_fun, alpha = alpha, Rmax = Mmax, S = SA_grid) / 1000) %>% # mil/km
+    pivot_wider(id_cols = SA_grid, names_from = pop, values_from = M) %>% 
+    select(-SA_grid)
+  
+  # ESU-level S-R curves
+  dat_ESU <- dat %>% 
+    summarize(SA_max = unique(SA_max), mu_alpha = rvar_mean(log(alpha))) %>% 
+    reframe(SA_grid = seq(0, SA_max, length = n_grid),
+            mu_alpha = mu_alpha, mu_Mmax = draws$mu_Mmax) %>% 
+    mutate(M = SR(mod$SR_fun, alpha = exp(mu_alpha), Rmax = exp(mu_Mmax),
+                  S = SA_grid) / 1000) # mil/km
+  
+  # annual states
+  dat_year <- data.frame(year = sort(unique(fish_data$year)),
+                         eta_year_M = draws$eta_year_M,
+                         s_hat_MS = draws$s_hat_MS)
+  
   # colors
   c1 <- "slategray4"
-  c1t <- transparent(c1, trans.val = 0.3)
-  c1tt <- transparent(c1, trans.val = 0.5)
+  c1t <- alpha(c1, 0.7)
+  c1tt <- alpha(c1, 0.5)
   ac <- viridis(length(ages), end = 0.8, direction = -1, alpha = 0.5) 
   
   par(mfrow = c(2,4), mar = c(5.1,5.1,1,0.5), oma = c(0,0,0,1))
   
-  # Posterior distributions of fecundity by age
-  dd_age <- lapply(as.data.frame(mu_E), density)
+  # Fecundity by age
+  dd_E <- apply(draws_of(draws$mu_E), 2, density)
   
-  plot(dd_age[[1]]$x, dd_age[[1]]$y, pch = "", las = 1, cex.axis = 1.2, cex.lab = 1.5,
+  plot(dd_E[[1]]$x, dd_E[[1]]$y, pch = "", las = 1, cex.axis = 1.2, cex.lab = 1.5,
        xlab = bquote("Mean fecundity (" * mu[italic(E)] * ")"), ylab = NA, 
-       xlim = range(sapply(dd_age, function(m) m$x)),
-       ylim = range(sapply(dd_age, function(m) m$y))*1.02,
+       xlim = range(sapply(dd_E, function(m) m$x)),
+       ylim = range(sapply(dd_E, function(m) m$y))*1.02,
        xaxs = "i", yaxs = "i", yaxt = "n")
-  for(a in 1:length(ages))
-    polygon(dd_age[[a]], col = ac[a], border = NA)
-  title(ylab = "Probability density", line = 2, cex.lab = 1.5)
+  for(a in 1:N_age)
+    polygon(dd_E[[a]], col = ac[a], border = NA)
+  title(ylab = "Probability density", line = 1, cex.lab = 1.5)
   text(par("usr")[1], par("usr")[4], adj = c(-1,1.5), "A", cex = 1.5)
   legend("topright", paste("age", ages, "  "), cex = 1.2, fill = ac, border = NA,
          bty = "n", inset = c(-0.05,0))
   
-  # Posterior distribution of non-green female fecundity discount
-  dd_NG <- density(delta_NG)
+  # Non-green female fecundity discount
+  dd_NG <- density(draws_of(draws$delta_NG))
   
   plot(dd_NG, type = "n", las = 1, cex.axis = 1.2, cex.lab = 1.5,
-       xlab = bquote("Non-green fecundity discount (" * delta[NG] * ")"), ylab = NA, main = NA, 
-       xlim = c(0,1), ylim = range(dd_NG$y)*1.02, xaxs = "i", yaxs = "i", yaxt = "n", xpd = NA)
+       xlab = bquote("Non-green fecundity discount (" * delta[NG] * ")"), 
+       ylab = NA, main = NA, xlim = c(0,1), ylim = range(dd_NG$y)*1.02, 
+       xaxs = "i", yaxs = "i", yaxt = "n", xpd = NA)
   polygon(dd_NG, col = c1tt, border = NA)
+  title(ylab = "Probability density", line = 1, cex.lab = 1.5)
   text(par("usr")[1], par("usr")[4], adj = c(-1,1.5), "B", cex = 1.5)
   
-  # Posterior densities of psi
-  dd_ESU <- density(mu_psi)
-  dd_pop <- lapply(as.data.frame(psi), density)
+  # psi
+  dd_ESU <- density(draws_of(draws$mu_psi))
+  dd_pop <- apply(draws_of(draws$psi), 2, density)
   
   plot(dd_ESU$x, dd_ESU$y, pch = "", lwd = 3, col = c1, las = 1, 
-       xaxs = "i", yaxs = "i", yaxt = "n", cex.axis = 1.2, cex.lab = 1.5, 
+       xaxs = "i", yaxs = "i", yaxt = "n", xpd = NA, cex.axis = 1.2, cex.lab = 1.5, 
        xlab = bquote("Maximum egg-to-smolt survival (" * psi * ")"), ylab = NA,
-       xlim = c(0,1), ylim = range(dd_ESU$y, sapply(dd_pop, function(m) m$y))*1.02, xpd = NA)
+       xlim = c(0,1), ylim = range(dd_ESU$y, sapply(dd_pop, function(m) m$y))*1.02)
   polygon(dd_ESU, col = c1tt, border = NA)
-  for(i in 1:length(dd_pop))
-    lines(dd_pop[[i]]$x, dd_pop[[i]]$y, col = c1t)
+  for(j in which_W_pop)
+    lines(dd_pop[[j]]$x, dd_pop[[j]]$y, col = c1t)
+  title(ylab = "Probability density", line = 1, cex.lab = 1.5)
   text(par("usr")[1], par("usr")[4], adj = c(-1,1.5), "C", cex = 1.5)
   
-  # Posterior densities of log(Mmax)
-  dd_ESU <- density(mu_Mmax * log10(exp(1)) - 3)  # convert to base 10, units of mil/km 
-  dd_pop <- lapply(as.data.frame(log10(Mmax) - 3), density)
+  # log(Mmax)
+  dd_ESU <- density(draws_of(draws$mu_Mmax) * log10(exp(1)) - 3) # base 10, mil/km 
+  dd_pop <- apply(log10(draws_of(draws$Mmax)) - 3, 2, function(x)
+    if(all(is.infinite(x))) NULL else density(x))
   
   plot(dd_ESU$x, dd_ESU$y, pch = "", lwd = 3, col = c1, las = 1, 
        xaxt = "n", yaxt = "n", yaxs = "i", cex.axis = 1.2, cex.lab = 1.5, 
-       xlab = bquote("Maximum smolt density" ~ "(" * italic(M)[max] * ")"), ylab = NA,
-       xlim = range(dd_ESU$x[dd_ESU$y > 0.02], sapply(dd_pop, function(m) range(m$x[m$y > 0.02]))),
-       ylim = range(dd_ESU$y, sapply(dd_pop, function(m) m$y))* 1.02, xpd = NA)
+       xlab = bquote("Maximum smolt density" ~ "(" * italic(M)[max] * ")"), 
+       ylab = NA, xpd = NA,
+       xlim = range(dd_ESU$x[dd_ESU$y > 0.1], 
+                    sapply(dd_pop[which_W_pop], function(m) 
+                      range(m$x[m$y > 0.1]))),
+       ylim = range(dd_ESU$y, sapply(dd_pop[which_W_pop], function(m) m$y))*1.02)
   polygon(dd_ESU, col = c1tt, border = NA)
-  for(i in 1:length(dd_pop))
-    lines(dd_pop[[i]]$x, dd_pop[[i]]$y, col = c1t)
+  for(j in which_W_pop)
+    lines(dd_pop[[j]]$x, dd_pop[[j]]$y, col = c1t)
   tck <- maglab(10^par("usr")[1:2], log = TRUE)
   axis(1, at = log10(tck$labat), labels = tck$labat, cex.axis = 1.2, hadj = 0.5)
+  title(ylab = "Probability density", line = 1, cex.lab = 1.5)
   text(par("usr")[1], par("usr")[4], adj = c(-1,1.5), "D", cex = 1.5)
   
   # Spawner-recruit function
-  plot(SA_grid[1,], colMedians(M_ESU), type = "l", lwd=3, col = c1, las = 1,
-       cex.axis = 1.2, cex.lab = 1.5, xaxs = "i", yaxs = "i",
-       ylim = range(M_pop), xlab = bquote("Spawner density (" * 10^3 ~ km^-1 * ")"), 
+  plot(median(M) ~ SA_grid, data = dat_ESU, type = "l", lwd = 3, col = c1, 
+       xaxs = "i", yaxs = "i", ylim = range(sapply(dat_pop, median)), 
+       las = 1, cex.axis = 1.2, cex.lab = 1.5, 
+       xlab = bquote("Spawner density (" * 10^3 ~ km^-1 * ")"), 
        ylab = bquote("Smolt density (" * 10^6 ~ km^-1 * ")"))
-  for(i in 1:ncol(M_pop)) 
-    lines(SA_grid[1,], M_pop[,i], col = c1t)
-  polygon(c(SA_grid[1,], rev(SA_grid[1,])), 
-          c(colQuantiles(M_ESU, probs = 0.05), rev(colQuantiles(M_ESU, probs = 0.95))), 
+  for(j in 1:ncol(dat_pop)) 
+    lines(dat_ESU$SA_grid, median(dat_pop[[j]]), col = c1t)
+  polygon(c(dat_ESU$SA_grid, rev(dat_ESU$SA_grid)), 
+          c(vquantile(dat_ESU$M, qnt[1]), rev(vquantile(dat_ESU$M, qnt[2]))), 
           col = c1tt, border = NA)
-  rug(S/A, col = c1t)
+  rug(dat$SA, col = c1t)
   text(par("usr")[1], par("usr")[4], adj = c(-1,1.5), "E", cex = 1.5)
   
-  # Smolts-per-spawner function
-  plot(SA_grid[1,], colMedians(M_ESU)/SA_grid[1,], type = "l", lwd=3, col = c1, las = 1,
-       cex.axis = 1.2, cex.lab = 1.5, xaxs = "i", yaxs = "i", 
-       ylim = range(sweep(M_pop[-1,], 1, SA_grid[1,-1], "/")), 
-       xlab = bquote("Spawner density (" * 10^3 ~ km^-1 * ")"), 
-       ylab = bquote("Smolts per spawner (" * 10^3 * ")"))
-  for(i in 1:ncol(M_pop)) 
-    lines(SA_grid[1,], M_pop[,i]/SA_grid[1,], col = c1t)
-  polygon(c(SA_grid[1,], rev(SA_grid[1,])), 
-          c(colQuantiles(M_ESU, probs = 0.05)/SA_grid[1,], 
-            rev(colQuantiles(M_ESU, probs = 0.95)/SA_grid[1,])), 
-          col = c1tt, border = NA)
-  rug(S/A, col = c1t)
-  text(par("usr")[2], par("usr")[4], adj = c(1.5,1.5), "F", cex = 1.5)
-  
   # Smolt recruitment process errors
-  plot(y, colMedians(eta_year_M), type = "n", las = 1, cex.axis = 1.2, cex.lab = 1.5,
-       ylim = range(colQuantiles(eta_year_M, probs = c(0.05, 0.95)), 
-                    colQuantiles(error_M, probs = c(0.05, 0.95))), 
-       xaxs = "i", xaxt = "n", xlab = "Brood year", 
-       ylab = "Smolt productivity anomaly", xpd = NA)
-  polygon(c(y, rev(y)), 
-          c(colQuantiles(eta_year_M, probs = 0.05), 
-            rev(colQuantiles(eta_year_M, probs = 0.95))),
+  plot(median(eta_year_M) ~ year, data = dat_year, type = "l", lwd = 3, col = c1,
+       xaxs = "i", xaxt = "n", las = 1, cex.axis = 1.2, cex.lab = 1.5, xpd = NA,
+       ylim = range(median(dat$error_M)), 
+       xlab = "Brood year", ylab = "Smolt productivity anomaly")
+  for(j in levels(dat$pop))
+    lines(dat$year[dat$pop == j], median(dat$error_M[dat$pop == j]), col = c1t)
+  polygon(c(dat_year$year, rev(dat_year$year)), 
+          c(vquantile(dat_year$eta_year_M, qnt[1]), 
+            rev(vquantile(dat_year$eta_year_M, qnt[2]))),
           col = c1tt, border = NA)
-  lines(y, colMedians(eta_year_M), col = c1t, lwd = 3)
-  for(j in levels(W_pop))
-    lines(W_year[W_pop == j], colMedians(error_M[,W_pop == j]), col = c1t)
-  axis(side = 1, at = y[y %% 5 == 0], cex.axis = 1.2)
-  rug(y[y %% 5 != 0], ticksize = -0.02)
-  text(par("usr")[1], par("usr")[4], adj = c(-1,1.5), "G", cex = 1.5)
+  axis(side = 1, at = dat_year$year[dat_year$year %% 5 == 0], cex.axis = 1.2)
+  rug(dat_year$year[dat_year$year %% 5 != 0], ticksize = -0.02)
+  text(par("usr")[1], par("usr")[4], adj = c(-1,1.5), "F", cex = 1.5)
   
   # SAR
-  plot(y, colMedians(s_hat_MS)*100, type = "n", las = 1, cex.axis = 1.2, cex.lab = 1.5,
-       ylim = range(colQuantiles(s_hat_MS, probs = 0.95), colMedians(s_MS))*100, 
-       xaxs = "i", xaxt = "n", xlab = "Outmigration year", ylab = "SAR (%)")
-  # mtext("SAR (%)", side = 2, line = 3.7, cex = par("cex")*1.5)
-  polygon(c(y, rev(y)), 
-          c(colQuantiles(s_hat_MS, probs = 0.05), 
-            rev(colQuantiles(s_hat_MS, probs = 0.95)))*100,
+  plot(median(s_hat_MS)*100 ~ year, data = dat_year, type = "l", lwd = 3, col = c1t,
+       xaxs = "i", xaxt = "n", 
+       las = 1, cex.axis = 1.2, cex.lab = 1.5,
+       ylim = range(0, vquantile(draws$s_hat_MS, qnt), median(dat$s_MS))*100, 
+       xlab = "Outmigration year", ylab = "SAR (%)")
+  polygon(c(dat_year$year, rev(dat_year$year)), 
+          c(vquantile(dat_year$s_hat_MS, qnt[1]), 
+            rev(vquantile(dat_year$s_hat_MS, qnt[2])))*100,
           col = c1tt, border = NA)
-  lines(y, colMedians(s_hat_MS)*100, col = c1t, lwd = 3)
-  for(j in levels(W_pop))
-    lines(W_year[W_pop == j], colMedians(s_MS[,W_pop == j])*100, col = c1t)
-  axis(side = 1, at = y[y %% 5 == 0], cex.axis = 1.2)
-  rug(y[y %% 5 != 0], ticksize = -0.02)
+  for(j in levels(dat$pop))
+    lines(dat$year[dat$pop == j], median(dat$s_MS[dat$pop == j])*100, col = c1t)
+  axis(side = 1, at = dat_year$year[dat_year$year %% 5 == 0], cex.axis = 1.2)
+  rug(dat_year$year[dat_year$year %% 5 != 0], ticksize = -0.02)
+  text(par("usr")[1], par("usr")[4], adj = c(-1,1.5), "G", cex = 1.5)
+  
+  # Conditional age-at-return probabilities
+  dd_ESU <- apply(draws_of(draws$mu_p), 2, density)
+  
+  plot(dd_ESU[[1]]$x, dd_ESU[[1]]$y, pch = "", 
+       xaxs = "i", yaxs = "i", yaxt = "n", xpd = NA,
+       las = 1, cex.axis = 1.2, cex.lab = 1.5,
+       xlab = bquote("Mean age-at-return probability (" * mu[italic(p)] * ")"), ylab = NA, 
+       xlim = c(0,1), ylim = range(sapply(dd_ESU, function(m) m$y))*1.02)
+  for(a in 1:N_age)
+    polygon(dd_ESU[[a]], col = ac[a], border = NA)
+  title(ylab = "Probability density", line = 1, cex.lab = 1.5)
   text(par("usr")[1], par("usr")[4], adj = c(-1,1.5), "H", cex = 1.5)
 }
 
 # Distributions of observed and fitted fecundity by age =======================
 
-fecundity_plot <- function(mod, fish_data, fecundity_data)
+plot_fecundity <- function(mod, fish_data, fecundity_data, cl = 0.9)
 {
+  qnt <- c((1 - cl)/2, 1 - (1 - cl)/2)
   rdnorm <- rfun(dnorm)
-  draws <- as.matrix(mod, c("mu_E","sigma_E")) %>% as_draws_rvars()
+  draws <- as_draws_rvars(mod, c("mu_E","sigma_E"))
   
   pars <- data.frame(age_E = paste0("age ~ ", sort(unique(fecundity_data$age_E)))) %>% 
     mutate(age_E = setNames(age_E, paste0("age", substring(age_E, 7))),
@@ -213,7 +230,7 @@ fecundity_plot <- function(mod, fish_data, fecundity_data)
                  },
                  linewidth = 5, point_size = 3, slab_alpha = 0.7, show.legend = FALSE) +
     geom_line(lwd = 1, show.legend = FALSE) +
-    geom_ribbon(aes(ymin = vquantile(lik, 0.05), ymax = vquantile(lik, 0.95)),
+    geom_ribbon(aes(ymin = vquantile(lik, qnt[1]), ymax = vquantile(lik, qnt[2])),
                 color = NA, alpha = 0.5, show.legend = FALSE) +
     geom_text(data = pars, aes(x = 4500, y = 0.001, label = age_E, color = age_E), 
               inherit.aes = FALSE, parse = TRUE, size = 7, show.legend = FALSE) +
@@ -225,50 +242,15 @@ fecundity_plot <- function(mod, fish_data, fecundity_data)
     theme_bw(base_size = 20) +
     theme(axis.line.x = element_line(), panel.grid = element_blank(),
           axis.line.y = element_blank(), axis.ticks.y = element_blank(), 
-          # panel.grid.major.y = element_blank(), panel.grid.minor.y = element_blank(),
           panel.spacing.y = unit(0, "cm"),
           panel.border = element_blank(), strip.text = element_text(size = 16),
           strip.text.x = element_blank(), strip.background = element_blank()) 
-  
-  # ages <- substring(names(select(fish_data, starts_with("n_age"))), 6, 6)
-  # E_obs <- fecundity_data$E_obs
-  # E_seq <- seq(min(E_obs, na.rm = TRUE), max(E_obs, na.rm = TRUE), length = 500)
-  # mu_E <- extract1(mod, "mu_E")
-  # sigma_E <- extract1(mod, "sigma_E")
-  # E_fit <- array(NA, c(nrow(mu_E), length(E_seq), ncol(mu_E)))
-  # for(a in 1:length(ages))
-  #   E_fit[,,a] <- sapply(E_seq, function(x) dnorm(x, mu_E[,a], sigma_E[,a]))
-  # 
-  # c1 <- viridis(length(ages), end = 0.8, direction = -1) 
-  # c1t <- transparent(c1, trans.val = 0.5)
-  # c1tt <- transparent(c1, trans.val = 0.7)
-  # 
-  # par(mfrow = c(3,1), mar = c(3,2,0,2), oma = c(2,2,0,0))
-  # 
-  # for(a in 1:length(ages))
-  # {
-  #   hist(E_obs[fecundity_data$age_E == ages[a]], 20, prob = TRUE, 
-  #        col = c1tt[a], border = "white", las = 1, cex.axis = 1.5, cex.lab = 1.8,
-  #        xlim = range(E_seq), ylim = range(0, apply(E_fit, 2:3, quantile, 0.99)),
-  #        xlab = NA, ylab = NA, main = NA, xaxs = "i", yaxt = "n", bty = "n")
-  #   lines(E_seq, colMedians(E_fit[,,a]), col = c1[a], lwd = 3)
-  #   polygon(c(E_seq, rev(E_seq)),
-  #           c(colQuantiles(E_fit[,,a], probs = 0.05), 
-  #             rev(colQuantiles(E_fit[,,a], probs = 0.95))),
-  #           col = c1t[a], border = NA)
-  #   text(par("usr")[1] + 0.8*diff(par("usr")[1:2]), par("usr")[4]*0.5, 
-  #        labels = paste("age", ages[a]), cex = 1.8, col = c1[a], adj = 1)
-  # }
-  # title(xlab = "Fecundity", ylab = "Probability density", cex.lab = 1.9, line = 0, outer = TRUE)
 }
 
 # S-R parameters at population and ESU level ==================================
 
-psi_Mmax_plot <- function(mod, fish_data)
+plot_SR_pars <- function(mod, fish_data)
 {
-  logit <- function(x) log(x) - log(1 - x)
-  ilogit <- function(x) exp(x) / (1 + exp(x))
-  
   xvars <- all.vars(mod$par_models$psi)[-1]
   X_psi <- fish_data %>% group_by(pop) %>% 
     summarize(has_M_obs = any(!is.na(M_obs) | !is.na(downstream_trap)),
@@ -277,12 +259,11 @@ psi_Mmax_plot <- function(mod, fish_data)
                      scale = mod$scale, fish_data = .) %>% 
     .[["psi"]]
   
-  draws <- as.matrix(mod, c("psi","mu_psi","beta_psi","Mmax","mu_Mmax")) %>%
-    as_draws_rvars() %>%
-    mutate_variables(logit_psi = logit(psi),
+  draws <- as_draws_rvars(mod, c("psi","mu_psi","beta_psi","Mmax","mu_Mmax")) %>%
+    mutate_variables(logit_psi = rlogit(psi),
                      # Xbeta_psi = replace(rep(rvar(0), N_pop), which_H_pop, beta_psi),
                      Xbeta_psi = X_psi %*% beta_psi,
-                     psi = ilogit(logit_psi + Xbeta_psi),
+                     psi = rilogit(logit_psi + Xbeta_psi),
                      log10_Mmax = log10(Mmax) - 3,           # units of mil / km
                      mu_Mmax = mu_Mmax * log10(exp(1)) - 3,  # convert to base 10, mil/km
                      .value = c(psi, mu_psi, log10_Mmax, mu_Mmax))
@@ -333,14 +314,12 @@ psi_Mmax_plot <- function(mod, fish_data)
 
 # Spawner-to-smolt S-R plots with fit, states, and observations ===============
 
-SR_plot <- function(mod, fish_data)
+plot_SR_fun <- function(mod, fish_data, cl = 0.9)
 {
+  qnt <- c((1 - cl)/2, 1 - (1 - cl)/2)
   n_grid <- 50
-  logit <- function(x) log(x) - log(1 - x)
-  ilogit <- function(x) exp(x) / (1 + exp(x))
-  
   pop <- as.numeric(fish_data$pop)
-  N_pop <- length(levels(fish_data$pop))
+  N_pop <- max(pop)
   which_H_pop <- grep("Hatchery", levels(factor(fish_data$pop)))
   p_G_obs <- fish_data$p_G_obs
   
@@ -348,13 +327,12 @@ SR_plot <- function(mod, fish_data)
                             scale = mod$scale, fish_data = fish_data)[["psi"]]
   
   # S-R parameters, states and observations
-  draws <- as.matrix(mod, c("mu_E","q","q_F","delta_NG","psi","beta_psi",
-                            "S","tau_S","M","tau_M")) %>% 
-    as_draws_rvars() %>% 
-    mutate_variables(logit_psi = logit(psi[pop]),
+  draws <- as_draws_rvars(mod, c("mu_E","q","q_F","delta_NG","psi","beta_psi",
+                                 "S","tau_S","M","tau_M")) %>% 
+    mutate_variables(logit_psi = rlogit(psi[pop]),
                      # Xbeta_psi = replace(rep(rvar(0), N_pop), which_H_pop, beta_psi),
                      Xbeta_psi = X_psi %*% beta_psi,
-                     psi = ilogit(logit_psi + Xbeta_psi),
+                     psi = rilogit(logit_psi + Xbeta_psi),
                      p_G_obs = as_rvar(p_G_obs), p_NG_obs = 1 - p_G_obs,
                      alpha = (q %**% mu_E)*q_F*(p_G_obs + delta_NG*p_NG_obs)*psi)
   
@@ -401,27 +379,27 @@ SR_plot <- function(mod, fish_data)
   
   gg <- ppdat %>% 
     ggplot(aes(x = S/A, y = median(M_hat/A))) +
-    geom_ribbon(aes(ymin = vquantile(M_hat/A, 0.05), ymax = vquantile(M_hat/A, 0.95)), 
+    geom_ribbon(aes(ymin = vquantile(M_hat/A, qnt[1]), ymax = vquantile(M_hat/A, qnt[2])), 
                 fill = "slategray4", alpha = 0.4) +
-    geom_ribbon(aes(ymin = vquantile(M_proc/A, 0.05), ymax = vquantile(M_proc/A, 0.95)),
+    geom_ribbon(aes(ymin = vquantile(M_proc/A, qnt[1]), ymax = vquantile(M_proc/A, qnt[2])),
                 fill = "slategray4", alpha = 0.3) +
     geom_line(lwd = 1, col = "slategray4") +
-    geom_segment(aes(x = vquantile(S/A, 0.05), xend = SA_xend, 
+    geom_segment(aes(x = vquantile(S/A, qnt[1]), xend = SA_xend, 
                      y = median(M/A), yend = median(M/A)),
                  data = states_obs, col = "slategray4") +
     geom_segment(aes(x = median(S/A), xend = median(S/A), 
-                     y = vquantile(M/A, 0.05), yend = vquantile(M/A, 0.95)),
+                     y = vquantile(M/A, qnt[1]), yend = vquantile(M/A, qnt[2])),
                  data = states_obs, col = "slategray4") +
     geom_segment(aes(x = S_obs/A, xend = median(S/A), y = M_obs/A, yend = median(M/A)),
                  data = states_obs, alpha = 0.6, lwd = 0.5) +
     geom_point(aes(x = median(S/A), y = median(M/A)), data = states_obs,
                pch = 23, size = 2, col = "slategray4", fill = "white") +
-    # geom_segment(aes(x = quantile(S_obs_prior/A, 0.05), xend = SA_obs_xend,
+    # geom_segment(aes(x = quantile(S_obs_prior/A, qnt[1]), xend = SA_obs_xend,
     #                  y = M_obs/A, yend = M_obs/A),
     #              data = states_obs, alpha = 0.6) +
     # geom_segment(aes(x = S_obs/A, xend = S_obs/A,
-    #                  y = quantile(M_obs_prior/A, 0.05),
-    #                  yend = quantile(M_obs_prior/A, 0.95)),
+    #                  y = quantile(M_obs_prior/A, qnt[1]),
+    #                  yend = quantile(M_obs_prior/A, qnt[2])),
     #              data = states_obs, alpha = 0.6) +
     geom_point(aes(x = S_obs/A, y = M_obs/A), data = states_obs,
                pch = 16, size = 2, alpha = 0.6) +
@@ -439,12 +417,9 @@ SR_plot <- function(mod, fish_data)
 
 # Scatterplot of fitted smolts vs observed and states for each pop =============
 
-M_fitvobs <- function(mod, fish_data)
+plot_M_fitvobs <- function(mod, fish_data, cl = 0.9)
 {
-  logit <- function(x) log(x) - log(1 - x)
-  ilogit <- function(x) exp(x) / (1 + exp(x))
-  vquantile <- function(x, ...) as.vector(quantile(x, ...))
-  
+  qnt <- c((1 - cl)/2, 1 - (1 - cl)/2)
   pop <- as.numeric(fish_data$pop)
   N_pop <- length(levels(fish_data$pop))
   which_H_pop <- grep("Hatchery", levels(factor(fish_data$pop)))
@@ -453,14 +428,13 @@ M_fitvobs <- function(mod, fish_data)
   X_psi <- par_model_matrix(par_models = mod$par_models["psi"], center = mod$center,
                             scale = mod$scale, fish_data = fish_data)[["psi"]]
   
-  draws <- as.matrix(mod, c("mu_E","q","q_F","delta_NG","psi","beta_psi",
-                            "Mmax","S","M")) %>%    
-    as_draws_rvars() %>% 
+  draws <- as_draws_rvars(mod, c("mu_E","q","q_F","delta_NG","psi","beta_psi",
+                                 "Mmax","S","M")) %>%    
     mutate_variables(A = as_rvar(fish_data$A),
-                     logit_psi = logit(psi[pop]),
+                     logit_psi = rlogit(psi[pop]),
                      # Xbeta_psi = replace(rep(rvar(0), N_pop), which_H_pop, beta_psi),
                      Xbeta_psi = X_psi %*% beta_psi,
-                     psi = ilogit(logit_psi + Xbeta_psi),
+                     psi = rilogit(logit_psi + Xbeta_psi),
                      p_G_obs = as_rvar(p_G_obs), p_NG_obs = 1 - p_G_obs,
                      alpha = (q %**% mu_E)*q_F*(p_G_obs + delta_NG*p_NG_obs)*psi,
                      M_hat = rvar_ifelse(fish_data$pop_type == "natural",
@@ -484,13 +458,13 @@ M_fitvobs <- function(mod, fish_data)
   gg <- dat %>% 
     ggplot(aes(x = median(M_hat))) +
     geom_abline(intercept = 0, slope = 1) +
-    geom_errorbar(aes(xmin = vquantile(M_hat, 0.05), 
-                      xmax = vquantile(M_hat, 0.95),
+    geom_errorbar(aes(xmin = vquantile(M_hat, qnt[1]), 
+                      xmax = vquantile(M_hat, qnt[2]),
                       y = median(M)),
                   width = 0, col = "slategray4") +
     geom_errorbar(aes(x = median(M_hat),
-                      ymin = vquantile(M, 0.05), 
-                      ymax = vquantile(M, 0.95)),
+                      ymin = vquantile(M, qnt[1]), 
+                      ymax = vquantile(M, qnt[2])),
                   width = 0, col = "slategray4") +
     geom_point(aes(y = median(M)), pch = 23, size = 2, 
                col = "slategray4", fill = "white") +
@@ -510,20 +484,18 @@ M_fitvobs <- function(mod, fish_data)
 
 # Time series of smolt productivity anomaly and natural and hatchery SAR ======
 
-smolt_SAR_ts <- function(mod, fish_data)
+plot_MSAR_ts <- function(mod, fish_data, cl = 0.9)
 {
-  logit <- rfun(qlogis)
-  ilogit <- rfun(plogis)
+  qnt <- c((1 - cl)/2, 1 - (1 - cl)/2)
   
-  draws <- as.matrix(mod, c("eta_year_M","sigma_M","s_MS","mu_MS","beta_MS","eta_year_MS")) %>% 
-    as_draws_rvars() %>% 
+  draws <- as_draws_rvars(mod, c("eta_year_M","sigma_M","s_MS","mu_MS","beta_MS","eta_year_MS")) %>% 
     mutate_variables(zeta_M = as_rvar(stan_mean(mod,"zeta_M")), # not monitored: use mean
                      epsilon_M = sigma_M*zeta_M,
                      error_M = eta_year_M[as.numeric(factor(fish_data$year))] + epsilon_M,
                      exp_eta_year_M = exp(eta_year_M), 
                      exp_error_M = exp(error_M),
                      SAR = 100*s_MS,
-                     SAR_W_ESU = 100*ilogit(logit(mu_MS) + eta_year_MS))
+                     SAR_W_ESU = 100*rilogit(rlogit(mu_MS) + eta_year_MS))
   
   hyper <- data.frame(year = sort(unique(fish_data$year))) %>% 
     cbind(pars = rep(c("Smolt productivity anomaly","SAR (%)"), each = nrow(.)),
@@ -545,8 +517,8 @@ smolt_SAR_ts <- function(mod, fish_data)
     geom_line(linewidth = 0.7, alpha = 0.5) + 
     geom_lineribbon(data = hyper, 
                     aes(x = brood_year, y = median(.value), 
-                        ymin = vquantile(.value, 0.05), 
-                        ymax = vquantile(.value, 0.95),
+                        ymin = vquantile(.value, qnt[1]), 
+                        ymax = vquantile(.value, qnt[2]),
                         color = pop_type, fill = pop_type), 
                     inherit.aes = FALSE, linewidth = 1.5) +
     scale_x_continuous(expand = expansion(0), minor_breaks = unique(fish_data$year)) +
@@ -565,9 +537,9 @@ smolt_SAR_ts <- function(mod, fish_data)
 
 # Straying matrix: hyper-mean P(dispersal) ====================================
 
-mu_D_plot <- function(mod, fish_data)
+plot_mu_D <- function(mod, fish_data)
 {
-  mu_D <- as_draws_rvars(as.array(mod, "mu_D"))
+  mu_D <- as_draws_rvars(mod, "mu_D")
   which_O_pop <- sapply(strsplit(grep("n_O", names(fish_data), value = TRUE)[-1], "_"), 
                         function(x) as.numeric(substring(x[2], 2)))
   
@@ -594,8 +566,9 @@ mu_D_plot <- function(mod, fish_data)
 
 # Straying matrix: time series of P(dispersal) ================================
 
-p_D_ts <- function(mod, fish_data)
+plot_p_D <- function(mod, fish_data, cl = 0.9)
 {
+  qnt <- c((1 - cl)/2, 1 - (1 - cl)/2)
   dd <- stan_data(mod$stan_model, SR_fun = mod$SR_fun, ages = mod$ages,
                   fish_data = fish_data, fecundity_data = fecundity_data)
   year <- sort(unique(fish_data$year))
@@ -608,8 +581,8 @@ p_D_ts <- function(mod, fish_data)
   
   gg <- dat %>%
     ggplot(aes(x = year, ydist = p_D)) +
-    geom_lineribbon(aes(ymin = vquantile(p_D, 0.05), y = median(p_D),
-                        ymax = vquantile(p_D, 0.95)),
+    geom_lineribbon(aes(ymin = vquantile(p_D, qnt[1]), y = median(p_D),
+                        ymax = vquantile(p_D, qnt[2])),
                     color = "slategray4", fill = alpha("slategray4", 0.5)) +
     labs(x = "Year", y = bquote(italic(p)[D])) +
     facet_grid(rows = vars(location), cols = vars(origin)) +
@@ -622,10 +595,11 @@ p_D_ts <- function(mod, fish_data)
 
 # Time series of observed and fitted total spawners or smolts =================
 
-smolt_spawner_ts <- function(mod, life_stage = c("M","S"), fish_data)
+plot_MS_ts <- function(mod, life_stage = c("M","S"), fish_data, cl = 0.9)
 {
+  qnt <- c((1 - cl)/2, 1 - (1 - cl)/2)
   year <- fish_data$year
-  draws <- as_draws_rvars(as.matrix(mod, c(life_stage, paste0("tau_", life_stage)))) %>% 
+  draws <- as_draws_rvars(mod, c(life_stage, paste0("tau_", life_stage))) %>% 
     rename_variables(N = !!life_stage, tau_N = !!paste0("tau_", life_stage))
   
   dat <- fish_data %>% 
@@ -641,23 +615,23 @@ smolt_spawner_ts <- function(mod, life_stage = c("M","S"), fish_data)
            N_obs_prior = dist_lognormal(log(N_obs), E(tau_N)))
   
   ylim <- dat %>% group_by(pop) %>% 
-    mutate(N95 = ifelse(grepl("Grays", pop) & year == 2001, 
-                        0, vquantile(N, 0.95))) %>% 
-    reframe(ylim = range(0, N95, quantile(N_obs_prior, 0.95), na.rm = TRUE))
+    mutate(Nlim = ifelse(grepl("Grays", pop) & year == 2001, 
+                         0, vquantile(N, qnt[2]))) %>% 
+    reframe(ylim = range(0, Nlim, quantile(N_obs_prior, qnt), na.rm = TRUE))
   
   ylim <- tapply(ylim$ylim, ylim$pop, function(y) {
-    scl <- ifelse(life_stage == "M", 1e3, 1) 
+    scl <- ifelse(life_stage == "M", 1000, 1) 
     scale_y_continuous(limits = y, labels = function(x) x/scl)
-    })
+  })
   
   gg <- dat %>% 
     ggplot(aes(x = year, ydist = N_obs_prior)) +
     geom_line(aes(y = median(N)), lwd = 1, col = "slategray4") +
-    geom_ribbon(aes(ymin = vquantile(N, 0.05), ymax = vquantile(N, 0.95)), 
+    geom_ribbon(aes(ymin = vquantile(N, qnt[1]), ymax = vquantile(N, qnt[2])), 
                 fill = "slategray4", alpha = 0.5) +
-    geom_ribbon(aes(ymin = vquantile(N_ppd, 0.05), ymax = vquantile(N_ppd, 0.9)),
+    geom_ribbon(aes(ymin = vquantile(N_ppd, qnt[1]), ymax = vquantile(N_ppd, qnt[2])),
                 fill = "slategray4", alpha = 0.3) +
-    stat_pointinterval(aes(fill = !is.na(tau_N_obs)), .width = 0.9, 
+    stat_pointinterval(aes(fill = !is.na(tau_N_obs)), .width = cl, 
                        pch = 21, point_size = 2, linewidth = 1) + 
     scale_fill_manual(values = c(`TRUE` = "black", `FALSE` = "white"), guide = "none") +
     labs(x = "Year", y = switch(life_stage, M = "Smolts (thousands)", S = "Spawners")) + 
@@ -677,73 +651,80 @@ smolt_spawner_ts <- function(mod, life_stage = c("M","S"), fish_data)
 
 # Observed and fitted distributions of "known" observation error SDs ==========
 
-obs_error_plot <- function(mod, fish_data)
+plot_tau_MS <- function(mod, fish_data, cl = 0.9)
 {
-  tau_M_obs <- fish_data$tau_M_obs
-  tau_M_seq <- seq(min(tau_M_obs, na.rm = TRUE), max(tau_M_obs, na.rm = TRUE), length = 500)
-  mu_tau_M <- extract1(mod, "mu_tau_M")
-  sigma_tau_M <- extract1(mod, "sigma_tau_M")
-  tau_M_fit <- sapply(tau_M_seq, function(x) dlnorm(x, log(mu_tau_M), sigma_tau_M))
+  qnt <- c((1 - cl)/2, 1 - (1 - cl)/2)
+  n_grid <- 500
+  rdlnorm <- rfun(dlnorm)
   
-  tau_S_obs <- fish_data$tau_S_obs
-  tau_S_seq <- seq(min(tau_S_obs, na.rm = TRUE), max(tau_S_obs, na.rm = TRUE), length = 500)
-  mu_tau_S <- extract1(mod, "mu_tau_S")
-  sigma_tau_S <- extract1(mod, "sigma_tau_S")
-  tau_S_fit <- sapply(tau_S_seq, function(x) dlnorm(x, log(mu_tau_S), sigma_tau_S))
+  draws <- as_draws_rvars(mod, c("mu_tau_M","sigma_tau_M","mu_tau_S","sigma_tau_S"))
   
-  c1 <- "slategray4"
-  c1t <- transparent(c1, trans.val = 0.6)
+  obs <- fish_data %>% 
+    select(pop, tau_M_obs, tau_S_obs) %>% 
+    pivot_longer(cols = -pop, names_to = "life_stage", 
+                 names_pattern = "tau_(.)_obs", values_to = "tau_obs") %>% 
+    mutate(xlab = ifelse(life_stage == "M",
+                         "Smolt ~ observation ~ error ~ (tau[italic(M)])",
+                         "Spawner ~ observation ~ error ~ (tau[italic(S)])"),
+           .after = life_stage) %>% 
+    filter(!is.na(tau_obs))
   
-  par(mfcol = c(1,2), mar = c(5,0,1,1.5),  oma = c(0,5,0,0))
+  pdfs <- obs %>% group_by(life_stage) %>% 
+    reframe(life_stage = unique(life_stage), xlab = unique(xlab),
+            tau = seq(0, max(tau_obs)*1.05, length = n_grid)) %>% 
+    mutate(mu_tau = rvar_ifelse(life_stage == "M", draws$mu_tau_M, draws$mu_tau_S),
+           sigma_tau = rvar_ifelse(life_stage == "M", draws$sigma_tau_M, draws$sigma_tau_S),
+           tau_pdf = rdlnorm(tau, log(mu_tau), sigma_tau))
   
-  # smolt observation error SD
-  hist(tau_M_obs, 10, prob = TRUE, las = 1, cex.axis = 1.2, cex.lab = 1.5, 
-       col = "lightgray", border = "white", yaxt = "n",
-       ylim = c(0, max(colQuantiles(tau_M_fit, probs = 0.95))),
-       xlab = quote("Smolt observation error (" * tau[italic(M)] * ")"), 
-       ylab = NA, main = NA, xpd = NA)
-  mtext("Probability density", cex = 1.5, side = 2, line = 1)
-  polygon(c(tau_M_seq, rev(tau_M_seq)),
-          c(colQuantiles(tau_M_fit, probs = 0.05), rev(colQuantiles(tau_M_fit, probs = 0.95))),
-          col = c1t, border = NA)
-  lines(tau_M_seq, colMedians(tau_M_fit), col = c1, lwd = 3)
+  gg <- obs %>% 
+    ggplot() + 
+    geom_histogram(aes(x = tau_obs, y = after_stat(density)), 
+                   bins = 20, fill = NA, col = "black", lwd = 0.5) + 
+    geom_lineribbon(aes(x = tau, y = median(tau_pdf),
+                        ymin = vquantile(tau_pdf, qnt[1]),
+                        ymax = vquantile(tau_pdf, qnt[2])),
+                    data = pdfs, col = "slategray4", lwd = 2,
+                    fill = alpha("slategray4", 0.5)) +
+    scale_x_continuous(n.breaks = 10) + scale_y_continuous(labels = NULL) + 
+    labs(x = NULL, y = "Probability density") + 
+    facet_wrap(~ xlab, nrow = 1, scales = "free", strip.position = "bottom", 
+               labeller = label_parsed) + 
+    theme_bw(base_size = 20) + 
+    theme(panel.border = element_blank(), axis.line.x = element_line(), 
+          axis.line.y = element_blank(), axis.ticks.y = element_blank(),
+          panel.grid = element_blank(), strip.text = element_text(size = 20),
+          strip.background = element_blank(), strip.placement = "outside")
   
-  # spawner observation error SD
-  hist(tau_S_obs, 20, prob = TRUE, las = 1, cex.axis = 1.2, cex.lab = 1.5, 
-       col = "lightgray", border = "white", yaxt = "n",
-       ylim = c(0, max(colQuantiles(tau_S_fit, probs = 0.95))),
-       xlab = quote("Spawner observation error (" * tau[italic(S)] * ")"), 
-       ylab = NA, main = NA)
-  polygon(c(tau_S_seq, rev(tau_S_seq)),
-          c(colQuantiles(tau_S_fit, probs = 0.05), rev(colQuantiles(tau_S_fit, probs = 0.95))),
-          col = c1t, border = NA)
-  lines(tau_S_seq, colMedians(tau_S_fit), col = c1, lwd = 3)
+  return(gg)
 }
 
 # Time series of observed and fitted spawner age structure ====================
 
-age_timeseries <- function(mod, fish_data)
+plot_age_ts <- function(mod, fish_data, cl = 0.9)
 {
-  q <- as_draws_rvars(as.matrix(mod, "q")) 
+  qnt <- c((1 - cl)/2, 1 - (1 - cl)/2)
   year <- fish_data$year
+  q <- as_draws_rvars(mod, "q")
   
-  gg <- fish_data %>% 
+  dat <- fish_data %>% 
     select(pop, pop_type, year, S_obs, starts_with("n_age")) %>% 
     mutate(total = rowSums(across(starts_with("n_age"))),
-           across(starts_with("n_age"), ~ binconf(.x, total, alpha = 0.1))) %>% 
+           across(starts_with("n_age"), ~ binconf(.x, total, alpha = 1 - cl))) %>% 
     do.call(data.frame, .) %>% # unpack cols of nested data frames
     pivot_longer(cols = -c(pop, pop_type, year, S_obs, total), 
                  names_to = c("age",".value"), names_pattern = "n_age(.)_obs.(.*)") %>% 
     mutate(q = as.vector(t(q$q)),
            n_age_ppd = rvar_rng(rbinom, n(), size = total, prob = q),
-           q_ppd = n_age_ppd/total) %>% 
+           q_ppd = n_age_ppd/total) 
+  
+  gg <- dat %>% 
     ggplot(aes(x = year, y = median(q), group = age, color = age, fill = age)) +
     geom_line(lwd = 1, alpha = 0.8) +
-    geom_ribbon(aes(ymin = vquantile(q, 0.05), ymax = vquantile(q, 0.95)), 
+    geom_ribbon(aes(ymin = vquantile(q, qnt[1]), ymax = vquantile(q, qnt[2])), 
                 color = NA, alpha = 0.4) +
-    geom_ribbon(aes(ymin = vquantile(q_ppd, 0.05), ymax = vquantile(q_ppd, 0.95)), 
+    geom_ribbon(aes(ymin = vquantile(q_ppd, qnt[1]), ymax = vquantile(q_ppd, qnt[2])), 
                 color = NA, alpha = 0.2) +
-    geom_point(aes(y = PointEst), pch = 16, size = 2.5, alpha = 0.8) +
+    geom_point(aes(y = PointEst), pch = 16, size = 2, alpha = 0.8) +
     geom_errorbar(aes(ymin = Lower, ymax = Upper), width = 0, alpha = 0.8) +
     scale_color_manual(values = viridis(3, end = 0.8, direction = -1)) +
     scale_fill_manual(values = viridis(3, end = 0.8, direction = -1)) +
@@ -751,7 +732,8 @@ age_timeseries <- function(mod, fish_data)
     labs(x = "Year", y = "Proportion at age") + 
     facet_wrap(vars(pop), ncol = 5) + 
     theme_bw(base_size = 13) + 
-    theme(panel.grid.minor = element_blank(), panel.grid.major.y = element_blank(), 
+    theme(panel.grid.minor = element_blank(), 
+          panel.grid.major.y = element_blank(), 
           strip.background = element_rect(fill = NA),
           strip.text = element_text(margin = margin(b = 3, t = 3)), 
           legend.box.margin = margin(0,-8,0,-12))
@@ -761,24 +743,27 @@ age_timeseries <- function(mod, fish_data)
 
 # Time series of observed and fitted sex ratio ================================
 
-plot_sex_ratio <- function(mod, fish_data)
+plot_sex_ts <- function(mod, fish_data, cl = 0.9)
 {
-  q_F <- as_draws_rvars(as.matrix(mod, "q_F"))
+  qnt <- c((1 - cl)/2, 1 - (1 - cl)/2)
   year <- fish_data$year
+  q_F <- as_draws_rvars(as.matrix(mod, "q_F"))
   
-  gg <- cbind(fish_data, q_F = q_F) %>%
+  dat <- cbind(fish_data, q_F = q_F) %>%
     mutate(n_MF_obs = n_M_obs + n_F_obs, 
            # q_F = replace(q_F, pop_type == "hatchery" & S_obs %in% c(NA,0), NA),
            n_F_ppd = rvar_rng(rbinom, n = n(), size = n_MF_obs, prob = q_F),
            q_F_ppd = n_F_ppd/n_MF_obs) %>% 
-    cbind(., with(., binconf(x = n_F_obs, n = n_MF_obs, alpha = 0.1))) %>%
+    cbind(., with(., binconf(x = n_F_obs, n = n_MF_obs, alpha = 1 - cl))) 
+  
+  gg <- dat %>%
     ggplot(aes(x = year, y = PointEst, ymin = Lower, ymax = Upper)) + 
-    geom_ribbon(aes(ymin = vquantile(q_F, 0.05), ymax = vquantile(q_F, 0.95)), 
+    geom_ribbon(aes(ymin = vquantile(q_F, qnt[1]), ymax = vquantile(q_F, qnt[2])), 
                 fill = "slategray4", alpha = 0.5) +
-    geom_ribbon(aes(ymin = vquantile(q_F_ppd, 0.05), ymax = vquantile(q_F_ppd, 0.95)), 
+    geom_ribbon(aes(ymin = vquantile(q_F_ppd, qnt[1]), ymax = vquantile(q_F_ppd, qnt[2])), 
                 fill = "slategray4", alpha = 0.3) +
     geom_line(aes(y = median(q_F)), col = "slategray4", lwd = 1) +
-    geom_point(pch = 16, size = 2.5) + geom_errorbar(width = 0) +
+    geom_point(pch = 16, size = 2) + geom_errorbar(width = 0) +
     scale_x_continuous(breaks = round(seq(min(year), max(year), by = 5)[-1]/5)*5,
                        minor_breaks = sort(unique(year))) +
     labs(x = "Year", y = "Proportion female") +
@@ -792,28 +777,31 @@ plot_sex_ratio <- function(mod, fish_data)
 
 # Time series of observed and fitted p_HOS for each pop =======================
 
-p_HOS_timeseries <- function(mod, fish_data)
+plot_p_HOS_ts <- function(mod, fish_data, cl = 0.9)
 {
-  p_HOS <- as_draws_rvars(as.matrix(mod, "p_HOS"))
+  qnt <- c((1 - cl)/2, 1 - (1 - cl)/2)
   year <- fish_data$year
+  p_HOS <- as_draws_rvars(as.matrix(mod, "p_HOS"))
   
-  gg <- fish_data %>% cbind(p_HOS = p_HOS) %>% 
+  dat <- fish_data %>% cbind(p_HOS = p_HOS) %>% 
     mutate(n_HW_obs = n_H_obs + n_W_obs,
            n_H_ppd = rvar_rng(rbinom, n = n(), size = n_HW_obs, prob = p_HOS),
            p_HOS_ppd = n_H_ppd/n_HW_obs,
-           p_HOS_obs = binconf(n_H_obs, n_HW_obs, alpha = 0.1)) %>% 
-    do.call(data.frame, .) %>% # unpack col with nested data frame
+           p_HOS_obs = binconf(n_H_obs, n_HW_obs, alpha = 1 - cl)) %>% 
+    do.call(data.frame, .) # unpack col with nested data frame
+  
+  gg <- dat %>% 
     ggplot(aes(x = year)) +
-    geom_ribbon(aes(ymin = vquantile(p_HOS, 0.05), ymax = vquantile(p_HOS, 0.95)), 
+    geom_ribbon(aes(ymin = vquantile(p_HOS, qnt[1]), ymax = vquantile(p_HOS, qnt[2])), 
                 fill = "slategray4", alpha = 0.5) +
-    geom_ribbon(aes(ymin = vquantile(p_HOS_ppd, 0.05), ymax = vquantile(p_HOS_ppd, 0.95)), 
+    geom_ribbon(aes(ymin = vquantile(p_HOS_ppd, qnt[1]), ymax = vquantile(p_HOS_ppd, qnt[2])), 
                 fill = "slategray4", alpha = 0.3) +
     geom_line(aes(y = median(p_HOS)), col = "slategray4", lwd = 1) +
-    geom_point(aes(y = p_HOS_obs.PointEst), pch = 16, size = 2.5) +
+    geom_point(aes(y = p_HOS_obs.PointEst), pch = 16, size = 2) +
     geom_errorbar(aes(ymin = p_HOS_obs.Lower, ymax = p_HOS_obs.Upper), width = 0) +
     scale_x_continuous(breaks = round(seq(min(year), max(year), by = 5)[-1]/5)*5,
                        minor_breaks = sort(unique(year))) +
-    coord_cartesian(ylim = c(0, 1)) + 
+    coord_cartesian(ylim = c(0,1)) + 
     labs(x = "Year", y = "Proportion hatchery-origin spawners") +
     facet_wrap(vars(pop), ncol = 5) + 
     theme_bw(base_size = 13) + 
@@ -825,21 +813,18 @@ p_HOS_timeseries <- function(mod, fish_data)
 
 # Conditioning forecast trajectories on time-averaged ESU-level natural SAR ====
 
-SAR_fore_plot <- function(mod, fish_data_fore, example_pop)
+plot_SAR_fore <- function(mod, fish_data_fore, example_pop, cl = 0.9)
 {
+  qnt <- c((1 - cl)/2, 1 - (1 - cl)/2)
+  
   dat <- fish_data_fore %>% 
     mutate(yr = as.numeric(factor(year))) %>% subset(pop == example_pop)
   
-  
-  logit <- function(x) log(x) - log(1 - x)
-  ilogit <- function(x) exp(x) / (1 + exp(x))
-  rfindInterval <- rfun(findInterval)
-  
-  draws <- as_draws_rvars(as.matrix(mod, c("mu_MS", "eta_year_MS", "S"))) %>% 
+  draws <- as_draws_rvars(mod, c("mu_MS", "eta_year_MS", "S")) %>% 
     mutate_variables(S = S[as.numeric(rownames(dat))], 
                      gmean_S = exp(rvar_mean(log(S[dat$forecast]))),
                      eta_year_MS = eta_year_MS[dat$yr], 
-                     SAR_W_ESU = 100*ilogit(logit(mu_MS) + eta_year_MS), 
+                     SAR_W_ESU = 100*rilogit(rlogit(mu_MS) + eta_year_MS), 
                      gmean_SAR_W_ESU = exp(rvar_mean(log(SAR_W_ESU[dat$forecast]))),  
                      q_SAR = quantile(gmean_SAR_W_ESU, (1:2)/3),
                      qnt_SAR = rfindInterval(gmean_SAR_W_ESU, q_SAR) + 1)
@@ -897,8 +882,8 @@ SAR_fore_plot <- function(mod, fish_data_fore, example_pop)
                   segments(year[-nrow(dat)], log10(S[-nrow(dat)]), year[-1], log10(S[-1]),
                            col = alpha(ifelse(forecast, cols[qnt_SAR], "slategray4"), 0.3)))
     points(year, log10(S_obs), pch = ifelse(is.na(tau_S_obs), 1, 16), cex = 1.5)
-    segments(year, log10(qlnorm(0.05, log(S_obs), tau_S_obs)),
-             year, log10(qlnorm(0.95, log(S_obs), tau_S_obs)))
+    segments(year, log10(qlnorm(qnt[1], log(S_obs), tau_S_obs)),
+             year, log10(qlnorm(qnt[2], log(S_obs), tau_S_obs)))
   })
   
   # distributions of geometric mean S
@@ -919,18 +904,16 @@ SAR_fore_plot <- function(mod, fish_data_fore, example_pop)
 
 # Distributions of forecast spawner abundance under alternative scenarios =====
 
-S_fore_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax, pop_names) 
+plot_S_fore <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax, 
+                        pop_names, cl = 0.9) 
 {
   year <- as.numeric(factor(fish_data_foreH0$year))
   fore_years <- sort(unique(year[fish_data_foreH0$forecast]))
   n_draws <- (sum(modH0@sim$n_save - modH0@sim$warmup) %/% 3) * 3
-  logit <- function(x) log(x) - log(1 - x)
-  ilogit <- function(x) exp(x) / (1 + exp(x))
-  rfindInterval <- rfun(findInterval)
   
-  drawsH0 <- as_draws_rvars(as.matrix(modH0, c("mu_MS", "eta_year_MS", "S"))) %>% 
+  drawsH0 <- as_draws_rvars(modH0, c("mu_MS", "eta_year_MS", "S")) %>% 
     subset_draws(iter = 1:n_draws) %>% 
-    mutate_variables(SAR_W_ESU = 100*ilogit(logit(mu_MS) + eta_year_MS), 
+    mutate_variables(SAR_W_ESU = 100*rilogit(rlogit(mu_MS) + eta_year_MS), 
                      gmean_SAR_W_ESU = exp(rvar_mean(log(SAR_W_ESU[fore_years]))),  
                      q_SAR = quantile(gmean_SAR_W_ESU, (1:2)/3),
                      qnt_SAR = rfindInterval(gmean_SAR_W_ESU, q_SAR) + 1)
@@ -938,9 +921,9 @@ S_fore_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax, po
   datH0 <- fish_data_foreH0 %>% 
     mutate(scenario = "H0", qnt_SAR = drawsH0$qnt_SAR, S = drawsH0$S)
   
-  drawsHmax <- as_draws_rvars(as.matrix(modHmax, c("mu_MS", "eta_year_MS", "S"))) %>% 
+  drawsHmax <- as_draws_rvars(modHmax, c("mu_MS", "eta_year_MS", "S")) %>% 
     subset_draws(iter = 1:n_draws) %>% 
-    mutate_variables(SAR_W_ESU = 100*ilogit(logit(mu_MS) + eta_year_MS), 
+    mutate_variables(SAR_W_ESU = 100*rilogit(rlogit(mu_MS) + eta_year_MS), 
                      gmean_SAR_W_ESU = exp(rvar_mean(log(SAR_W_ESU[fore_years]))),  
                      q_SAR = quantile(gmean_SAR_W_ESU, (1:2)/3),
                      qnt_SAR = rfindInterval(gmean_SAR_W_ESU, q_SAR) + 1)
@@ -971,12 +954,13 @@ S_fore_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax, po
              point_size = 2, slab_alpha = 0.5) +
     scale_x_discrete(labels = c(quote(H[0]), quote(H[max]))) +
     scale_y_log10(labels = function(y) y) + 
-    coord_cartesian(ylim = range(quantile(dat$gmean_S, c(0.05, 0.95)))) +
+    coord_cartesian(ylim = range(quantile(dat$gmean_S, qnt))) +
     scale_color_manual(values = cols) + scale_fill_manual(values = cols) +
     labs(x = "Hatchery scenario", y = "Geometric mean spawners") +
     facet_wrap(vars(pop), ncol = 3) + 
     theme_bw(base_size = 18) +
-    theme(panel.grid.major.x = element_blank(), panel.grid.minor.x = element_blank(), 
+    theme(panel.grid.major.x = element_blank(), 
+          panel.grid.minor.x = element_blank(), 
           strip.background = element_rect(fill = NA),
           strip.text = element_text(margin = margin(b = 3, t = 3)), 
           legend.box.margin = margin(0,-10,0,-15))
@@ -986,18 +970,16 @@ S_fore_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax, po
 
 # Distributions of forecast final : initial spawner abundance =================
 
-StS0_fore_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax, pop_names) 
+plot_StS0_fore <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax, pop_names) 
 {
+  qnt <- c((1 - cl)/2, 1 - (1 - cl)/2)
   year <- as.numeric(factor(fish_data_foreH0$year))
   fore_years <- sort(unique(year[fish_data_foreH0$forecast]))
   n_draws <- (sum(modH0@sim$n_save - modH0@sim$warmup) %/% 3) * 3
-  logit <- function(x) log(x) - log(1 - x)
-  ilogit <- function(x) exp(x) / (1 + exp(x))
-  rfindInterval <- rfun(findInterval)
   
-  drawsH0 <- as_draws_rvars(as.matrix(modH0, c("mu_MS", "eta_year_MS", "S"))) %>% 
+  drawsH0 <- as_draws_rvars(modH0, c("mu_MS", "eta_year_MS", "S")) %>% 
     subset_draws(iter = 1:n_draws) %>% 
-    mutate_variables(SAR_W_ESU = 100*ilogit(logit(mu_MS) + eta_year_MS), 
+    mutate_variables(SAR_W_ESU = 100*rilogit(rlogit(mu_MS) + eta_year_MS), 
                      gmean_SAR_W_ESU = exp(rvar_mean(log(SAR_W_ESU[fore_years]))),  
                      q_SAR = quantile(gmean_SAR_W_ESU, (1:2)/3),
                      qnt_SAR = rfindInterval(gmean_SAR_W_ESU, q_SAR) + 1)
@@ -1005,9 +987,9 @@ StS0_fore_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax,
   datH0 <- fish_data_foreH0 %>% 
     mutate(scenario = "H0", qnt_SAR = drawsH0$qnt_SAR, S = drawsH0$S)
   
-  drawsHmax <- as_draws_rvars(as.matrix(modHmax, c("mu_MS", "eta_year_MS", "S"))) %>% 
+  drawsHmax <- as_draws_rvars(modHmax, c("mu_MS", "eta_year_MS", "S")) %>% 
     subset_draws(iter = 1:n_draws) %>% 
-    mutate_variables(SAR_W_ESU = 100*ilogit(logit(mu_MS) + eta_year_MS), 
+    mutate_variables(SAR_W_ESU = 100*rilogit(rlogit(mu_MS) + eta_year_MS), 
                      gmean_SAR_W_ESU = exp(rvar_mean(log(SAR_W_ESU[fore_years]))),  
                      q_SAR = quantile(gmean_SAR_W_ESU, (1:2)/3),
                      qnt_SAR = rfindInterval(gmean_SAR_W_ESU, q_SAR) + 1)
@@ -1015,8 +997,8 @@ StS0_fore_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax,
   datHmax <- fish_data_foreHmax %>% 
     mutate(scenario = "Hmax", qnt_SAR = drawsHmax$qnt_SAR, S = drawsHmax$S)
   
-  dat <- rbind(datH0, datHmax) %>% arrange(scenario, pop, year) %>% 
-    filter(pop_type == "natural") %>% 
+  dat <- rbind(datH0, datHmax) %>% 
+    arrange(scenario, pop, year) %>% filter(pop_type == "natural") %>% 
     left_join(pop_names) %>% mutate(pop = recovery_pop) %>% # comment out to use model pops instead of recovery pops #
     select(scenario, pop, year, forecast, qnt_SAR, S) %>% 
     group_by(scenario, pop, year) %>% 
@@ -1054,18 +1036,15 @@ StS0_fore_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax,
 
 # Distributions of forecast p_HOS under alternative scenarios =================
 
-p_HOS_fore_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax, pop_names) 
+plot_p_HOS_fore <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax, pop_names) 
 {
   year <- as.numeric(factor(fish_data_foreH0$year))
   fore_years <- sort(unique(year[fish_data_foreH0$forecast]))
   n_draws <- (sum(modH0@sim$n_save - modH0@sim$warmup) %/% 3) * 3
-  logit <- function(x) log(x) - log(1 - x)
-  ilogit <- function(x) exp(x) / (1 + exp(x))
-  rfindInterval <- rfun(findInterval)
   
-  drawsH0 <- as_draws_rvars(as.matrix(modH0, c("mu_MS", "eta_year_MS", "S", "p_HOS"))) %>%
+  drawsH0 <- as_draws_rvars(modH0, c("mu_MS", "eta_year_MS", "S", "p_HOS")) %>%
     subset_draws(iter = 1:n_draws) %>% 
-    mutate_variables(SAR_W_ESU = 100*ilogit(logit(mu_MS) + eta_year_MS), 
+    mutate_variables(SAR_W_ESU = 100*rilogit(rlogit(mu_MS) + eta_year_MS), 
                      gmean_SAR_W_ESU = exp(rvar_mean(log(SAR_W_ESU[fore_years]))),  
                      q_SAR = quantile(gmean_SAR_W_ESU, (1:2)/3),
                      qnt_SAR = rfindInterval(gmean_SAR_W_ESU, q_SAR) + 1,
@@ -1076,9 +1055,9 @@ p_HOS_fore_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax
   datH0 <- fish_data_foreH0 %>% 
     mutate(scenario = "H0", qnt_SAR = drawsH0$qnt_SAR, S = drawsH0$S, S_H = drawsH0$S_H)
   
-  drawsHmax <- as_draws_rvars(as.matrix(modHmax, c("mu_MS", "eta_year_MS", "S", "p_HOS"))) %>%
+  drawsHmax <- as_draws_rvars(modHmax, c("mu_MS", "eta_year_MS", "S", "p_HOS")) %>%
     subset_draws(iter = 1:n_draws) %>% 
-    mutate_variables(SAR_W_ESU = 100*ilogit(logit(mu_MS) + eta_year_MS), 
+    mutate_variables(SAR_W_ESU = 100*rilogit(rlogit(mu_MS) + eta_year_MS), 
                      gmean_SAR_W_ESU = exp(rvar_mean(log(SAR_W_ESU[fore_years]))),  
                      q_SAR = quantile(gmean_SAR_W_ESU, (1:2)/3),
                      qnt_SAR = rfindInterval(gmean_SAR_W_ESU, q_SAR) + 1,
@@ -1126,19 +1105,16 @@ p_HOS_fore_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax
 
 # Probability of recovery under alternative scenarios =========================
 
-Precovery_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax, 
-                           pop_names, recovery_targets) 
+plot_Precovery <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax, 
+                           pop_names, recovery_targets, cl = 0.9) 
 {
   year <- as.numeric(factor(fish_data_foreH0$year))
   fore_years <- sort(unique(year[fish_data_foreH0$forecast]))
   n_draws <- (sum(modH0@sim$n_save - modH0@sim$warmup) %/% 3) * 3
-  logit <- function(x) log(x) - log(1 - x)
-  ilogit <- function(x) exp(x) / (1 + exp(x))
-  rfindInterval <- rfun(findInterval)
   
-  drawsH0 <- as_draws_rvars(as.matrix(modH0, c("mu_MS","eta_year_MS","S"))) %>% 
+  drawsH0 <- as_draws_rvars(modH0, c("mu_MS","eta_year_MS","S")) %>% 
     subset_draws(iter = 1:n_draws) %>% 
-    mutate_variables(SAR_W_ESU = 100*ilogit(logit(mu_MS) + eta_year_MS), 
+    mutate_variables(SAR_W_ESU = 100*rilogit(rlogit(mu_MS) + eta_year_MS), 
                      gmean_SAR_W_ESU = exp(rvar_mean(log(SAR_W_ESU[fore_years]))),  
                      q_SAR = quantile(gmean_SAR_W_ESU, (1:2)/3),
                      qnt_SAR = rfindInterval(gmean_SAR_W_ESU, q_SAR) + 1)
@@ -1146,9 +1122,9 @@ Precovery_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax,
   datH0 <- fish_data_foreH0 %>% 
     mutate(scenario = "H0", qnt_SAR = drawsH0$qnt_SAR, S = drawsH0$S)
   
-  drawsHmax <- as_draws_rvars(as.matrix(modHmax,  c("mu_MS","eta_year_MS","S"))) %>% 
+  drawsHmax <- as_draws_rvars(modHmax,  c("mu_MS","eta_year_MS","S")) %>% 
     subset_draws(iter = 1:n_draws) %>% 
-    mutate_variables(SAR_W_ESU = 100*ilogit(logit(mu_MS) + eta_year_MS), 
+    mutate_variables(SAR_W_ESU = 100*rilogit(rlogit(mu_MS) + eta_year_MS), 
                      gmean_SAR_W_ESU = exp(rvar_mean(log(SAR_W_ESU[fore_years]))),  
                      q_SAR = quantile(gmean_SAR_W_ESU, (1:2)/3),
                      qnt_SAR = rfindInterval(gmean_SAR_W_ESU, q_SAR) + 1)
@@ -1177,7 +1153,7 @@ Precovery_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax,
            .after = S) %>% 
     summarize(recovered = rvar_any(gmean4_S > target[1], na.rm = TRUE)) %>% 
     ungroup() %>% 
-    mutate(Precovery = binconf(sum(recovered), ndraws(recovered), alpha = 0.1)) %>% 
+    mutate(Precovery = binconf(sum(recovered), ndraws(recovered), alpha = 1 - cl)) %>% 
     do.call(data.frame, .) # unpack col with nested data frame
   
   cols <- c(all = "slategray4", low = "firebrick1", med = "gold", high = "darkgreen")
@@ -1202,19 +1178,16 @@ Precovery_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax,
 
 # Probability of quasi-extinction under alternative scenarios =================
 
-PQE_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax, 
-                     pop_names, QET) 
+plot_PQE <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax, 
+                     pop_names, QET, cl = 0.9) 
 {
   year <- as.numeric(factor(fish_data_foreH0$year))
   fore_years <- sort(unique(year[fish_data_foreH0$forecast]))
   n_draws <- (sum(modH0@sim$n_save - modH0@sim$warmup) %/% 3) * 3
-  logit <- function(x) log(x) - log(1 - x)
-  ilogit <- function(x) exp(x) / (1 + exp(x))
-  rfindInterval <- rfun(findInterval)
   
-  drawsH0 <- as_draws_rvars(as.matrix(modH0, c("mu_MS","eta_year_MS","S"))) %>% 
+  drawsH0 <- as_draws_rvars(modH0, c("mu_MS","eta_year_MS","S")) %>% 
     subset_draws(iter = 1:n_draws) %>% 
-    mutate_variables(SAR_W_ESU = 100*ilogit(logit(mu_MS) + eta_year_MS), 
+    mutate_variables(SAR_W_ESU = 100*rilogit(rlogit(mu_MS) + eta_year_MS), 
                      gmean_SAR_W_ESU = exp(rvar_mean(log(SAR_W_ESU[fore_years]))),  
                      q_SAR = quantile(gmean_SAR_W_ESU, (1:2)/3),
                      qnt_SAR = rfindInterval(gmean_SAR_W_ESU, q_SAR) + 1)
@@ -1222,9 +1195,9 @@ PQE_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax,
   datH0 <- fish_data_foreH0 %>% 
     mutate(scenario = "H0", qnt_SAR = drawsH0$qnt_SAR, S = drawsH0$S)
   
-  drawsHmax <- as_draws_rvars(as.matrix(modHmax,  c("mu_MS","eta_year_MS","S"))) %>% 
+  drawsHmax <- as_draws_rvars(modHmax,  c("mu_MS","eta_year_MS","S")) %>% 
     subset_draws(iter = 1:n_draws) %>% 
-    mutate_variables(SAR_W_ESU = 100*ilogit(logit(mu_MS) + eta_year_MS), 
+    mutate_variables(SAR_W_ESU = 100*rilogit(rlogit(mu_MS) + eta_year_MS), 
                      gmean_SAR_W_ESU = exp(rvar_mean(log(SAR_W_ESU[fore_years]))),  
                      q_SAR = quantile(gmean_SAR_W_ESU, (1:2)/3),
                      qnt_SAR = rfindInterval(gmean_SAR_W_ESU, q_SAR) + 1)
@@ -1252,7 +1225,7 @@ PQE_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax,
            .after = S) %>% 
     summarize(quasi_extinct = rvar_any(gmean4_S < QET, na.rm = TRUE)) %>% 
     ungroup() %>% 
-    mutate(PQE = binconf(sum(quasi_extinct), ndraws(quasi_extinct), alpha = 0.1)) %>% 
+    mutate(PQE = binconf(sum(quasi_extinct), ndraws(quasi_extinct), alpha = 1 - cl)) %>% 
     do.call(data.frame, .) # unpack col with nested data frame
   
   cols <- c(all = "slategray4", low = "firebrick1", med = "gold", high = "darkgreen")
@@ -1278,3 +1251,6 @@ PQE_plot <- function(modH0, modHmax, fish_data_foreH0, fish_data_foreHmax,
 # Helper functions ============================================================
 
 vquantile <- function(x, ...) as.vector(quantile(x, ...))
+rlogit <- rfun(qlogis)
+rilogit <- rfun(plogis)
+rfindInterval <- rfun(findInterval)
