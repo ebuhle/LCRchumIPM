@@ -223,7 +223,7 @@ juv_data_incl <- juv_data %>%
 #  (37th percentile of values from smolt traps)
 # Change S_obs and tau_S_obs to NA in Hamilton Channel 2011-2012 based on
 #  https://github.com/ebuhle/chumIPM/issues/6#issuecomment-807885445
-# Change S_obs and to NA in Grays CJ 2019, and M_obs to NA in Grays CJ 2020,
+# Change S_obs to NA in Grays CJ 2019, and M_obs to NA in Grays CJ 2020,
 #  because blockage caused temporary spatial redistribution
 # Change origin-composition frequencies to 0 in Grays Hatchery pre-2007
 #  because Grays Hatchery-origin spawners are overrepresented relative to the
