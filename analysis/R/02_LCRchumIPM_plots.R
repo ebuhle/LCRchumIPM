@@ -660,7 +660,7 @@ plot_tau_MS <- function(mod, fish_data, cl = 0.9)
   draws <- as_draws_rvars(mod, c("mu_tau_M","sigma_tau_M","mu_tau_S","sigma_tau_S"))
   
   obs <- fish_data %>% 
-    select(pop, tau_M_obs, tau_S_obs) %>% 
+    filter(pop_type == "natural") %>% select(pop, tau_M_obs, tau_S_obs) %>% 
     pivot_longer(cols = -pop, names_to = "life_stage", 
                  names_pattern = "tau_(.)_obs", values_to = "tau_obs") %>% 
     mutate(xlab = ifelse(life_stage == "M",
